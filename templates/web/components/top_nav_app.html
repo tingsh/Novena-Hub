@@ -1,7 +1,7 @@
 {% extends 'web/components/top_nav.html' %}
 {% block nav_links %}{% endblock %}
 {% block app_entry_button %}
-<button type="button" data-theme-toggle onclick="toggleDarkMode()" class="btn btn-ghost btn-sm btn-circle text-slate-600 dark:text-slate-200" aria-label="Switch to dark theme" title="Switch to dark theme">
+<button type="button" data-theme-toggle onclick="toggleDarkMode()" class="inline-flex h-9 w-9 items-center justify-center rounded-full bg-slate-800 text-white shadow-sm transition-colors hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500" aria-label="Switch to dark theme" title="Switch to dark theme">
   <span class="dark:hidden"><i class="fa fa-moon" aria-hidden="true"></i></span>
   <span class="hidden dark:inline"><i class="fa fa-sun" aria-hidden="true"></i></span>
 </button>
