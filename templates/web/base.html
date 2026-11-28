@@ -98,8 +98,21 @@
         document.documentElement.setAttribute('data-theme', lightTheme);
         document.cookie = `theme=${lightTheme};path=/;max-age=31536000`;
       }
+      document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
+        const isDark = document.documentElement.classList.contains('dark');
+        button.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+        button.setAttribute('title', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+      });
+    }
+    function toggleDarkMode() {
+      const nextTheme = document.documentElement.classList.contains('dark')
+        ? ('{{ light_theme }}' || 'light')
+        : ('{{ dark_theme }}' || 'dark');
+      localStorage.setItem('theme', nextTheme);
+      syncDarkMode();
     }
     syncDarkMode();
+    document.addEventListener('htmx:afterSwap', syncDarkMode);
     document.addEventListener('DOMContentLoaded', () => {
 
       // Watch for changes in the prefers-color-scheme
