@@ -98,10 +98,8 @@
         document.documentElement.setAttribute('data-theme', lightTheme);
         document.cookie = `theme=${lightTheme};path=/;max-age=31536000`;
       }
-      document.querySelectorAll('[data-theme-toggle]').forEach((button) => {
-        const isDark = document.documentElement.classList.contains('dark');
-        button.setAttribute('aria-label', isDark ? 'Switch to light theme' : 'Switch to dark theme');
-        button.setAttribute('title', isDark ? 'Switch to light theme' : 'Switch to dark theme');
+      document.querySelectorAll('[data-theme-switch]').forEach((control) => {
+        control.checked = document.documentElement.classList.contains('dark');
       });
     }
     function toggleDarkMode() {
