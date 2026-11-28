@@ -1,5 +1,6 @@
 {% load static %}
 {% load django_vite %}
+{% load vite_styles %}
 {% load meta_tags %}
 <!DOCTYPE html>
 <html lang="en" {% if dark_mode %}class="dark scroll-smooth md:scroll-auto" data-theme="{{ dark_theme }}"{% else %}class="scroll-smooth md:scroll-auto"{% endif %}>
@@ -36,8 +37,8 @@
 {% endif %}
 {% endblock meta %}
 {% include 'web/components/favicon.html' %}
-    {% vite_asset 'assets/site-base.js' %}
-    {% vite_asset 'assets/site-tailwind.js' %}
+    {% vite_stylesheet 'assets/site-base.js' 'assets/styles/site-base.css' %}
+    {% vite_stylesheet 'assets/site-tailwind.js' 'assets/styles/site-tailwind.css' %}
 
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
