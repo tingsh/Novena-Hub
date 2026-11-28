@@ -1,5 +1,11 @@
 {% load team_permissions %}
 <tr id="alert-row-{{ alert.id }}" class="hover:bg-gray-50 dark:hover:bg-gray-900/50 transition">
+    {% has_perm 'manage_alerts' as can_manage_alerts %}
+    {% if can_manage_alerts and not nav_permissions.site_limited %}
+    <td class="pl-4 pr-2 py-4 align-middle">
+        {% if alert.status == 'resolved' %}<input type="checkbox" name="alert_ids" value="{{ alert.id }}" form="alert-bulk-form" data-alert-select class="checkbox checkbox-sm" aria-label="Select alert {{ alert.rule.name }} from {{ alert.device.name }}">{% endif %}
+    </td>
+    {% endif %}
     <td class="px-6 py-4 text-sm font-medium text-gray-900 dark:text-white">
         <div>{{ alert.rule.name }}</div>
         <div class="mt-1 text-xs font-normal text-gray-500 dark:text-gray-400">
@@ -29,9 +35,6 @@
         </span>
     </td>
     <td class="px-6 py-4 text-right text-sm font-medium">
-        <div class="mb-2 text-xs text-gray-500 dark:text-gray-400 max-w-xs text-right">
-            {{ alert.next_action_display }}
-        </div>
         <div class="flex items-center justify-end space-x-3">
             <!-- Ticket linkage -->
             {% if alert.ticket %}
@@ -64,37 +67,25 @@
                     hx-swap="outerHTML"
                     class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 font-semibold"
                 >
-                    Acknowledge alert
+                    Acknowledge
                 </button>
                 {% else %}
                 <span class="text-xs text-gray-400 italic">Pending Ack</span>
                 {% endif %}
-            {% elif alert.status == 'acknowledged' %}
-            <span class="text-xs text-gray-400">
-                Seen by {{ alert.acknowledged_by.get_full_name|default:alert.acknowledged_by.username }} · acknowledgment does not mark the issue resolved
-            </span>
             {% endif %}
-            {% has_perm 'manage_alerts' as can_manage_alerts %}
-            {% if can_manage_alerts and not nav_permissions.site_limited %}
+            {% if alert.status == 'resolved' and can_manage_alerts and not nav_permissions.site_limited %}
                 <button type="button" class="btn btn-xs btn-outline" aria-label="Manage alert {{ alert.rule.name }} from {{ alert.device.name }}" onclick="document.getElementById('alert-actions-{{ alert.id }}').showModal()">Manage</button>
                 <dialog id="alert-actions-{{ alert.id }}" class="modal" aria-labelledby="alert-actions-title-{{ alert.id }}" aria-describedby="alert-actions-description-{{ alert.id }}">
                     <div class="modal-box text-left">
                         <h3 id="alert-actions-title-{{ alert.id }}" class="text-lg font-semibold text-gray-900 dark:text-white">Manage this alert</h3>
                         <p id="alert-actions-description-{{ alert.id }}" class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ alert.rule.name }} · {{ alert.device.name }}</p>
-                        {% if alert.status != 'resolved' %}
-                        <p class="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">This alert is {{ alert.get_status_display|lower }} and the incident has not been resolved. If the condition continues, a new alert may trigger after deletion. Click Delete permanently below to proceed.</p>
-                        {% else %}
-                        <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">{% if show_archived %}Restore returns this alert to Triggered Alerts.{% else %}Archive hides this alert from the current list. You can restore it later.{% endif %}</p>
-                        {% endif %}
-                        <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">Delete permanently removes the alert and its links to reports or tickets. This cannot be undone.</p>
+                        <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">Deleting removes this alert and its links to reports or tickets. This cannot be undone.</p>
                         <div class="modal-action flex-wrap">
                             <form method="dialog"><button type="submit" class="btn btn-ghost btn-sm">Cancel</button></form>
-                            {% if alert.status == 'resolved' %}
                             <form method="post" action="{% if show_archived %}{% url 'web_team:alerts:restore_alert' request.team.slug alert.id %}{% else %}{% url 'web_team:alerts:archive_alert' request.team.slug alert.id %}{% endif %}">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-outline btn-sm">{% if show_archived %}Restore{% else %}Archive{% endif %}</button>
                             </form>
-                            {% endif %}
                             <form method="post" action="{% url 'web_team:alerts:delete_alert' request.team.slug alert.id %}">
                                 {% csrf_token %}
                                 <button type="submit" class="btn btn-error btn-sm">Delete permanently</button>

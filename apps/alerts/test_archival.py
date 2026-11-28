@@ -46,7 +46,9 @@ class AlertArchivalTests(TestCase):
         )
         current = self.client.get(self.url("alert_list"))
         self.assertContains(current, f'id="alert-row-{self.resolved.pk}"')
-        self.assertContains(current, "Archive all resolved (1)")
+        self.assertContains(current, 'id="select-all-alerts"')
+        self.assertContains(current, f'name="alert_ids" value="{self.resolved.pk}"')
+        self.assertNotContains(current, f'name="alert_ids" value="{self.active.pk}"')
         self.assertEqual(self.client.get(self.url("archive_alert", self.resolved.pk)).status_code, 405)
 
         response = self.client.post(self.url("archive_alert", self.resolved.pk))
@@ -72,13 +74,14 @@ class AlertArchivalTests(TestCase):
     def test_only_resolved_alerts_can_be_archived_and_actions_are_permission_scoped(self):
         self.assertEqual(self.client.post(self.url("archive_alert", self.active.pk)).status_code, 404)
         self.assertEqual(self.client.post(self.url("restore_alert", self.resolved.pk)).status_code, 404)
+        self.assertEqual(self.client.post(self.url("delete_alert", self.active.pk)).status_code, 404)
 
         operator = CustomUser.objects.create_user(username="operator", email="operator@example.com", password="pwd")
         Membership.objects.create(team=self.team, user=operator, role=ROLE_OPERATOR)
         self.client.force_login(operator)
         self.assertEqual(self.client.post(self.url("archive_alert", self.resolved.pk)).status_code, 403)
         self.assertEqual(self.client.post(self.url("delete_alert", self.resolved.pk)).status_code, 403)
-        self.assertNotContains(self.client.get(self.url("alert_list")), "Archive all resolved")
+        self.assertNotContains(self.client.get(self.url("alert_list")), 'id="alert-bulk-form"')
 
         other_team = Team.objects.create(name="Other", slug="other-alert-team")
         other_site = Site.objects.create(team=other_team, name="Other plant")
@@ -123,11 +126,16 @@ class AlertArchivalTests(TestCase):
         page = self.client.get(self.url("alert_list"))
         self.assertContains(page, f'id="alert-row-{self.resolved.pk}"')
         self.assertNotContains(page, f'id="alert-row-{hidden_alert.pk}"')
-        self.assertNotContains(page, "Archive all resolved")
+        self.assertNotContains(page, 'id="alert-bulk-form"')
         self.assertNotContains(page, f'aria-label="Manage alert {self.rule.name}')
         self.assertEqual(self.client.post(self.url("archive_alert", hidden_alert.pk)).status_code, 403)
         self.assertEqual(self.client.post(self.url("delete_alert", hidden_alert.pk)).status_code, 403)
-        self.assertEqual(self.client.post(self.url("archive_resolved_alerts")).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                self.url("bulk_alert_action"), {"view": "current", "action": "archive", "alert_ids": [self.resolved.pk]}
+            ).status_code,
+            403,
+        )
         self.resolved.refresh_from_db()
         self.active.refresh_from_db()
         hidden_alert.refresh_from_db()
@@ -139,18 +147,74 @@ class AlertArchivalTests(TestCase):
         another_resolved = Alert.objects.create(
             team=self.team, rule=self.rule, device=self.device, trigger_value=1400, status="resolved"
         )
-        self.assertEqual(self.client.post(self.url("archive_resolved_alerts")).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                self.url("bulk_alert_action"),
+                {"view": "current", "action": "archive", "alert_ids": [self.resolved.pk, another_resolved.pk]},
+            ).status_code,
+            302,
+        )
         self.active.refresh_from_db()
         self.resolved.refresh_from_db()
         another_resolved.refresh_from_db()
         self.assertIsNone(self.active.archived_at)
         self.assertEqual(self.resolved.archived_by, self.owner)
         self.assertIsNotNone(another_resolved.archived_at)
-        self.assertNotContains(self.client.get(self.url("alert_list")), "Archive all resolved")
+        self.assertNotContains(self.client.get(self.url("alert_list")), 'name="alert_ids"')
         archived = self.client.get(self.url("alert_list"), {"view": "archived"})
         self.assertContains(archived, f'id="alert-row-{self.resolved.pk}"')
         self.assertContains(archived, f'id="alert-row-{another_resolved.pk}"')
         self.assertNotContains(archived, f'id="alert-row-{self.active.pk}"')
+
+        response = self.client.post(
+            self.url("bulk_alert_action"),
+            {"view": "archived", "action": "restore", "alert_ids": [self.resolved.pk, another_resolved.pk]},
+        )
+        self.assertRedirects(response, f"{self.url('alert_list')}?view=archived")
+        self.assertFalse(
+            Alert.objects.filter(pk__in=[self.resolved.pk, another_resolved.pk], archived_at__isnull=False)
+        )
+
+    def test_bulk_delete_removes_only_selected_resolved_alerts_and_clears_links(self):
+        second_resolved = Alert.objects.create(
+            team=self.team, rule=self.rule, device=self.device, trigger_value=1400, status="resolved"
+        )
+        unselected = Alert.objects.create(
+            team=self.team, rule=self.rule, device=self.device, trigger_value=1450, status="resolved"
+        )
+        ticket = MaintenanceTicket.objects.create(
+            team=self.team, device=self.device, title="Investigate", alert_reference=str(self.resolved.pk)
+        )
+        response = self.client.post(
+            self.url("bulk_alert_action"),
+            {"view": "current", "action": "delete", "alert_ids": [self.resolved.pk, second_resolved.pk]},
+        )
+        self.assertRedirects(response, self.url("alert_list"))
+        self.assertFalse(Alert.objects.filter(pk__in=[self.resolved.pk, second_resolved.pk]).exists())
+        self.assertEqual(Alert.objects.filter(pk__in=[self.active.pk, unselected.pk]).count(), 2)
+        self.assertEqual(MaintenanceTicket.objects.get(pk=ticket.pk).alert_reference, "")
+
+    def test_bulk_action_rejects_mixed_or_invalid_selection_without_partial_changes(self):
+        url = self.url("bulk_alert_action")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url, {"view": "current", "action": "delete"}).status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                url,
+                {"view": "current", "action": "archive", "alert_ids": [self.resolved.pk, self.active.pk]},
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                url,
+                {"view": "current", "action": "delete", "alert_ids": [self.resolved.pk, self.resolved.pk]},
+            ).status_code,
+            400,
+        )
+        self.resolved.refresh_from_db()
+        self.assertIsNone(self.resolved.archived_at)
+        self.assertTrue(Alert.objects.filter(pk=self.resolved.pk).exists())
 
     def test_delete_permanently_removes_resolved_alert_and_clears_links(self):
         delivery = EmailDelivery.objects.create(
@@ -184,19 +248,19 @@ class AlertArchivalTests(TestCase):
         self.assertFalse(Alert.objects.filter(pk=self.resolved.pk).exists())
         self.assertNotContains(self.client.get(self.url("alert_list"), {"view": "archived"}), "Delete permanently")
 
-    def test_unresolved_alert_shows_warning_and_can_be_deleted(self):
+    def test_unresolved_alert_has_no_cleanup_actions(self):
         page = self.client.get(self.url("alert_list"))
-        self.assertContains(page, "the incident has not been resolved")
-        self.assertContains(page, f'aria-label="Manage alert {self.rule.name} from {self.device.name}"')
-        self.assertEqual(self.client.post(self.url("delete_alert", self.active.pk)).status_code, 302)
-        self.assertFalse(Alert.objects.filter(pk=self.active.pk).exists())
-        self.assertTrue(Alert.objects.filter(pk=self.resolved.pk).exists())
+        self.assertNotContains(page, "Acknowledge the alert, then create a maintenance ticket")
+        self.assertNotContains(page, "Review the recovery and keep monitoring")
+        self.assertNotContains(page, f'name="alert_ids" value="{self.active.pk}"')
+        self.assertEqual(self.client.post(self.url("delete_alert", self.active.pk)).status_code, 404)
+        self.assertTrue(Alert.objects.filter(pk=self.active.pk).exists())
 
         acknowledged = Alert.objects.create(
             team=self.team, rule=self.rule, device=self.device, trigger_value=1350, status="acknowledged"
         )
-        self.assertEqual(self.client.post(self.url("delete_alert", acknowledged.pk)).status_code, 302)
-        self.assertFalse(Alert.objects.filter(pk=acknowledged.pk).exists())
+        self.assertEqual(self.client.post(self.url("delete_alert", acknowledged.pk)).status_code, 404)
+        self.assertTrue(Alert.objects.filter(pk=acknowledged.pk).exists())
 
     def test_alert_history_is_paginated(self):
         for index in range(26):
@@ -208,3 +272,5 @@ class AlertArchivalTests(TestCase):
         self.assertContains(first_page, "Page 1 of 2")
         second_page = self.client.get(self.url("alert_list"), {"page": 2})
         self.assertEqual(len(second_page.context["alerts"]), 3)
+        self.assertEqual(first_page.content.count(b'name="alert_ids"'), 25)
+        self.assertEqual(second_page.content.count(b'name="alert_ids"'), 2)

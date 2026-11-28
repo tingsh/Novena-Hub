@@ -11,7 +11,7 @@ urlpatterns = [
     path("<int:alert_id>/archive/", views.archive_alert, name="archive_alert"),
     path("<int:alert_id>/restore/", views.restore_alert, name="restore_alert"),
     path("<int:alert_id>/delete/", views.delete_alert, name="delete_alert"),
-    path("archive-resolved/", views.archive_resolved_alerts, name="archive_resolved_alerts"),
+    path("bulk-action/", views.bulk_alert_action, name="bulk_alert_action"),
     path("search-users/", views.search_team_members, name="search_users"),
     # Alert Rules
     path("rules/", views.AlertRuleListView.as_view(), name="rule_list"),

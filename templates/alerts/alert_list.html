@@ -26,20 +26,37 @@
             <a href="{% url 'web_team:alerts:alert_list' request.team.slug %}" class="btn btn-sm {% if show_archived %}btn-ghost{% else %}btn-primary{% endif %}" {% if not show_archived %}aria-current="page"{% endif %}>Current</a>
             <a href="{% url 'web_team:alerts:alert_list' request.team.slug %}?view=archived" class="btn btn-sm {% if show_archived %}btn-primary{% else %}btn-ghost{% endif %}" {% if show_archived %}aria-current="page"{% endif %}>Archived <span class="badge badge-sm">{{ archived_count }}</span></a>
         </nav>
-        {% if can_manage and not nav_permissions.site_limited and not show_archived and resolved_count %}
-        <form method="post" action="{% url 'web_team:alerts:archive_resolved_alerts' request.team.slug %}" onsubmit="return confirm('Archive all {{ resolved_count }} resolved alerts? You can restore them later.');">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-outline btn-sm">Archive all resolved ({{ resolved_count }})</button>
-        </form>
-        {% endif %}
     </div>
+
+    {% if can_manage and not nav_permissions.site_limited and alerts %}
+    <form id="alert-bulk-form" method="post" action="{% url 'web_team:alerts:bulk_alert_action' request.team.slug %}">
+        {% csrf_token %}
+        <input type="hidden" name="view" value="{% if show_archived %}archived{% else %}current{% endif %}">
+        <div id="alert-bulk-toolbar" class="mb-3 hidden flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 dark:border-indigo-800 dark:bg-indigo-950/30">
+            <span id="alert-selected-count" class="text-sm font-medium text-gray-800 dark:text-gray-100" aria-live="polite">0 selected</span>
+            <button type="submit" name="action" value="{% if show_archived %}restore{% else %}archive{% endif %}" class="btn btn-outline btn-sm">{% if show_archived %}Restore{% else %}Archive{% endif %}</button>
+            <button type="button" class="btn btn-outline btn-error btn-sm" onclick="document.getElementById('bulk-delete-alerts').showModal()">Delete</button>
+        </div>
+    </form>
+    <dialog id="bulk-delete-alerts" class="modal" aria-labelledby="bulk-delete-title">
+        <div class="modal-box">
+            <h3 id="bulk-delete-title" class="text-lg font-semibold">Delete selected alerts?</h3>
+            <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">This will permanently delete <span id="bulk-delete-count">0</span> selected alerts and remove their links to reports or tickets. This cannot be undone.</p>
+            <div class="modal-action">
+                <form method="dialog"><button type="submit" class="btn btn-ghost btn-sm">Cancel</button></form>
+                <button type="submit" form="alert-bulk-form" name="action" value="delete" class="btn btn-error btn-sm">Delete permanently</button>
+            </div>
+        </div>
+    </dialog>
+    {% endif %}
 
     <div class="bg-white dark:bg-gray-800 shadow rounded-xl border border-gray-100 dark:border-gray-700 overflow-hidden">
         {% if alerts %}
         <div class="overflow-x-auto">
-        <table class="min-w-[900px] w-full divide-y divide-gray-200 dark:divide-gray-700">
+        <table class="min-w-[940px] w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="bg-gray-50 dark:bg-gray-900">
                 <tr>
+                    {% if can_manage and not nav_permissions.site_limited %}<th scope="col" class="pl-4 pr-2 py-3 text-left"><input id="select-all-alerts" type="checkbox" class="checkbox checkbox-sm" aria-label="Select all resolved alerts on this page" {% if not selectable_count %}disabled{% endif %}></th>{% endif %}
                     <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Alert Rule</th>
                     <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Device</th>
                     <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Triggered Value</th>
@@ -81,4 +98,35 @@
     </nav>
     {% endif %}
 </div>
+{% if can_manage and not nav_permissions.site_limited and alerts %}
+<script>
+    (() => {
+        const selectAll = document.getElementById('select-all-alerts');
+        const toolbar = document.getElementById('alert-bulk-toolbar');
+        const selectedCount = document.getElementById('alert-selected-count');
+        const deleteCount = document.getElementById('bulk-delete-count');
+        if (!selectAll || !toolbar) return;
+        const boxes = () => Array.from(document.querySelectorAll('[data-alert-select]'));
+        const update = () => {
+            const all = boxes();
+            const count = all.filter((box) => box.checked).length;
+            selectAll.checked = all.length > 0 && count === all.length;
+            selectAll.indeterminate = count > 0 && count < all.length;
+            toolbar.classList.toggle('hidden', count === 0);
+            toolbar.classList.toggle('flex', count > 0);
+            selectedCount.textContent = `${count} selected`;
+            deleteCount.textContent = count;
+        };
+        selectAll.addEventListener('change', () => {
+            boxes().forEach((box) => { box.checked = selectAll.checked; });
+            update();
+        });
+        document.addEventListener('change', (event) => {
+            if (event.target.matches('[data-alert-select]')) update();
+        });
+        document.addEventListener('htmx:afterSwap', update);
+        update();
+    })();
+</script>
+{% endif %}
 {% endblock %}
