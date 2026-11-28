@@ -1,5 +1,7 @@
 {% extends 'web/components/top_nav.html' %}
 {% block nav_links %}{% endblock %}
+{% block app_entry_button %}{% endblock %}
+{% block mobile_app_entry_button %}{% endblock %}
 {% block sidebar_toggle %}
 <button class="btn btn-ghost btn-sm btn-circle mr-3 hidden lg:flex text-base-content/50 hover:text-indigo-500 transition-colors" 
         @click="$dispatch('toggle-sidebar')">

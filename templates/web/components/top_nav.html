@@ -37,7 +37,9 @@
 
       <div class="flex items-center gap-3">
         {% if user.is_authenticated %}
+          {% block app_entry_button %}
           <a href="{% if team %}{% url 'web_team:home' team.slug %}{% else %}{% url 'teams:manage_teams' %}{% endif %}" class="btn btn-outline hidden rounded-md border-slate-300 text-sm font-bold text-slate-800 sm:inline-flex">Open app</a>
+          {% endblock %}
           <details class="dropdown dropdown-end">
             <summary class="btn btn-ghost btn-sm btn-circle list-none">
               <i class="fa fa-user-circle text-lg text-slate-600"></i>
@@ -86,7 +88,9 @@
       </nav>
       <div class="mt-8 border-t border-slate-200 pt-6">
         {% if user.is_authenticated %}
+          {% block mobile_app_entry_button %}
           <a href="{% if team %}{% url 'web_team:home' team.slug %}{% else %}{% url 'teams:manage_teams' %}{% endif %}" class="btn btn-primary w-full rounded-md font-bold">Open app</a>
+          {% endblock %}
         {% else %}
           <a href="{{ signup_url }}" class="btn btn-primary w-full rounded-md font-bold">Sign up</a>
           <a href="{{ login_url }}" class="btn btn-outline mt-3 w-full rounded-md border-slate-300 font-bold text-slate-800">Sign in</a>
