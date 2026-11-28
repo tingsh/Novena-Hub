@@ -48,7 +48,8 @@ class AlertArchivalTests(TestCase):
         self.assertContains(current, f'id="alert-row-{self.resolved.pk}"')
         self.assertContains(current, 'id="select-all-alerts"')
         self.assertContains(current, f'name="alert_ids" value="{self.resolved.pk}"')
-        self.assertNotContains(current, f'name="alert_ids" value="{self.active.pk}"')
+        self.assertContains(current, f'name="alert_ids" value="{self.active.pk}"')
+        self.assertContains(current, 'data-alert-status="active" class="checkbox checkbox-sm hidden"')
         self.assertEqual(self.client.get(self.url("archive_alert", self.resolved.pk)).status_code, 405)
 
         response = self.client.post(self.url("archive_alert", self.resolved.pk))
@@ -160,7 +161,7 @@ class AlertArchivalTests(TestCase):
         self.assertIsNone(self.active.archived_at)
         self.assertEqual(self.resolved.archived_by, self.owner)
         self.assertIsNotNone(another_resolved.archived_at)
-        self.assertNotContains(self.client.get(self.url("alert_list")), 'name="alert_ids"')
+        self.assertContains(self.client.get(self.url("alert_list")), f'name="alert_ids" value="{self.active.pk}"')
         archived = self.client.get(self.url("alert_list"), {"view": "archived"})
         self.assertContains(archived, f'id="alert-row-{self.resolved.pk}"')
         self.assertContains(archived, f'id="alert-row-{another_resolved.pk}"')
@@ -252,7 +253,7 @@ class AlertArchivalTests(TestCase):
         page = self.client.get(self.url("alert_list"))
         self.assertNotContains(page, "Acknowledge the alert, then create a maintenance ticket")
         self.assertNotContains(page, "Review the recovery and keep monitoring")
-        self.assertNotContains(page, f'name="alert_ids" value="{self.active.pk}"')
+        self.assertContains(page, f'name="alert_ids" value="{self.active.pk}"')
         self.assertEqual(self.client.post(self.url("delete_alert", self.active.pk)).status_code, 404)
         self.assertTrue(Alert.objects.filter(pk=self.active.pk).exists())
 
@@ -273,4 +274,4 @@ class AlertArchivalTests(TestCase):
         second_page = self.client.get(self.url("alert_list"), {"page": 2})
         self.assertEqual(len(second_page.context["alerts"]), 3)
         self.assertEqual(first_page.content.count(b'name="alert_ids"'), 25)
-        self.assertEqual(second_page.content.count(b'name="alert_ids"'), 2)
+        self.assertEqual(second_page.content.count(b'name="alert_ids"'), 3)

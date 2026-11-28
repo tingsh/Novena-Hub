@@ -34,8 +34,9 @@
         <input type="hidden" name="view" value="{% if show_archived %}archived{% else %}current{% endif %}">
         <div id="alert-bulk-toolbar" class="mb-3 hidden flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2 dark:border-indigo-800 dark:bg-indigo-950/30">
             <span id="alert-selected-count" class="text-sm font-medium text-gray-800 dark:text-gray-100" aria-live="polite">0 selected</span>
-            <button type="submit" name="action" value="{% if show_archived %}restore{% else %}archive{% endif %}" class="btn btn-outline btn-sm">{% if show_archived %}Restore{% else %}Archive{% endif %}</button>
-            <button type="button" class="btn btn-outline btn-error btn-sm" onclick="document.getElementById('bulk-delete-alerts').showModal()">Delete</button>
+            <button id="alert-bulk-archive" type="submit" name="action" value="{% if show_archived %}restore{% else %}archive{% endif %}" class="btn btn-outline btn-sm">{% if show_archived %}Restore{% else %}Archive{% endif %}</button>
+            <button id="alert-bulk-delete" type="button" class="btn btn-outline btn-error btn-sm" onclick="document.getElementById('bulk-delete-alerts').showModal()">Delete</button>
+            <span id="alert-bulk-unresolved" class="hidden text-xs text-amber-700 dark:text-amber-300"></span>
         </div>
     </form>
     <dialog id="bulk-delete-alerts" class="modal" aria-labelledby="bulk-delete-title">
@@ -56,7 +57,7 @@
         <table class="min-w-[940px] w-full divide-y divide-gray-200 dark:divide-gray-700">
             <thead class="bg-gray-50 dark:bg-gray-900">
                 <tr>
-                    {% if can_manage and not nav_permissions.site_limited %}<th scope="col" class="pl-4 pr-2 py-3 text-left"><input id="select-all-alerts" type="checkbox" class="checkbox checkbox-sm" aria-label="Select all resolved alerts on this page" {% if not selectable_count %}disabled{% endif %}></th>{% endif %}
+                    {% if can_manage and not nav_permissions.site_limited %}<th scope="col" class="pl-4 pr-2 py-3 text-left"><input id="select-all-alerts" type="checkbox" class="checkbox checkbox-sm" aria-label="Select all alerts on this page"></th>{% endif %}
                     <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Alert Rule</th>
                     <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Device</th>
                     <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">Triggered Value</th>
@@ -105,19 +106,31 @@
         const toolbar = document.getElementById('alert-bulk-toolbar');
         const selectedCount = document.getElementById('alert-selected-count');
         const deleteCount = document.getElementById('bulk-delete-count');
+        const archiveButton = document.getElementById('alert-bulk-archive');
+        const deleteButton = document.getElementById('alert-bulk-delete');
+        const unresolvedNotice = document.getElementById('alert-bulk-unresolved');
         if (!selectAll || !toolbar) return;
         const boxes = () => Array.from(document.querySelectorAll('[data-alert-select]'));
+        let selectionMode = false;
         const update = () => {
             const all = boxes();
             const count = all.filter((box) => box.checked).length;
+            const unresolvedCount = all.filter((box) => box.checked && box.dataset.alertStatus !== 'resolved').length;
+            if (count === 0) selectionMode = false;
+            all.forEach((box) => box.classList.toggle('hidden', !selectionMode));
             selectAll.checked = all.length > 0 && count === all.length;
             selectAll.indeterminate = count > 0 && count < all.length;
             toolbar.classList.toggle('hidden', count === 0);
             toolbar.classList.toggle('flex', count > 0);
             selectedCount.textContent = `${count} selected`;
             deleteCount.textContent = count;
+            archiveButton.disabled = unresolvedCount > 0;
+            deleteButton.disabled = unresolvedCount > 0;
+            unresolvedNotice.classList.toggle('hidden', unresolvedCount === 0);
+            unresolvedNotice.textContent = unresolvedCount ? 'Resolve or deselect unresolved alerts to clean up.' : '';
         };
         selectAll.addEventListener('change', () => {
+            selectionMode = selectAll.checked;
             boxes().forEach((box) => { box.checked = selectAll.checked; });
             update();
         });

@@ -3,7 +3,7 @@
     {% has_perm 'manage_alerts' as can_manage_alerts %}
     {% if can_manage_alerts and not nav_permissions.site_limited %}
     <td class="pl-4 pr-2 py-4 align-middle">
-        {% if alert.status == 'resolved' %}<input type="checkbox" name="alert_ids" value="{{ alert.id }}" form="alert-bulk-form" data-alert-select class="checkbox checkbox-sm" aria-label="Select alert {{ alert.rule.name }} from {{ alert.device.name }}">{% endif %}
+        <input type="checkbox" name="alert_ids" value="{{ alert.id }}" form="alert-bulk-form" data-alert-select data-alert-status="{{ alert.status }}" class="checkbox checkbox-sm hidden" aria-label="Select alert {{ alert.rule.name }} from {{ alert.device.name }}">
     </td>
     {% endif %}
     <td class="px-6 py-4 text-sm font-medium text-gray-900 dark:text-white">

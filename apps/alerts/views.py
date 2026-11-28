@@ -51,7 +51,6 @@ class AlertListView(PermissionRequiredMixin, ListView):
         visible_alerts = _visible_alerts(self.request)
         context["show_archived"] = self.request.GET.get("view") == "archived"
         context["archived_count"] = visible_alerts.filter(archived_at__isnull=False).count()
-        context["selectable_count"] = sum(alert.status == "resolved" for alert in context["alerts"])
         return context
 
 
