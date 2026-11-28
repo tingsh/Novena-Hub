@@ -1,7 +1,8 @@
 from urllib.parse import urlencode
 
+from django.contrib import messages
 from django.db.models import Q
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -18,16 +19,22 @@ from .forms import AlertRuleForm
 from .models import Alert, AlertRule
 
 
+def _visible_alerts(request):
+    return visible_sites(Alert.objects.filter(team=request.team), request.user, request.team, lookup="device__site_id")
+
+
 class AlertListView(PermissionRequiredMixin, ListView):
     permission_required = "view_dashboard"
     model = Alert
     template_name = "alerts/alert_list.html"
     context_object_name = "alerts"
+    paginate_by = 25
 
     def get_queryset(self):
-        return visible_sites(
-            Alert.objects.filter(team=self.request.team), self.request.user, self.request.team, lookup="device__site_id"
-        ).order_by("-triggered_at")
+        alerts = _visible_alerts(self.request).select_related("rule", "device")
+        if self.request.GET.get("view") == "archived":
+            return alerts.filter(archived_at__isnull=False).order_by("-archived_at", "-pk")
+        return alerts.filter(archived_at__isnull=True).order_by("-triggered_at", "-pk")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -38,7 +45,45 @@ class AlertListView(PermissionRequiredMixin, ListView):
             rules if ids is None else rules.filter(Q(site_id__in=ids) | Q(device__site_id__in=ids)).distinct()
         )
         context["active_rule_count"] = context["rules"].filter(is_active=True).count()
+        visible_alerts = _visible_alerts(self.request)
+        context["show_archived"] = self.request.GET.get("view") == "archived"
+        context["archived_count"] = visible_alerts.filter(archived_at__isnull=False).count()
+        context["resolved_count"] = visible_alerts.filter(status="resolved", archived_at__isnull=True).count()
         return context
+
+
+@require_permission("manage_alerts")
+@require_POST
+def archive_alert(request, team_slug, alert_id):
+    alert = get_object_or_404(_visible_alerts(request), pk=alert_id, status="resolved", archived_at__isnull=True)
+    alert.archived_at = timezone.now()
+    alert.archived_by = request.user
+    alert.save(update_fields=["archived_at", "archived_by"])
+    messages.success(request, "Resolved alert archived. You can restore it from Archived alerts.")
+    return redirect("web_team:alerts:alert_list", team_slug=request.team.slug)
+
+
+@require_permission("manage_alerts")
+@require_POST
+def archive_resolved_alerts(request, team_slug):
+    count = (
+        _visible_alerts(request)
+        .filter(status="resolved", archived_at__isnull=True)
+        .update(archived_at=timezone.now(), archived_by=request.user)
+    )
+    messages.success(request, f"Archived {count} resolved alert{'s' if count != 1 else ''}.")
+    return redirect("web_team:alerts:alert_list", team_slug=request.team.slug)
+
+
+@require_permission("manage_alerts")
+@require_POST
+def restore_alert(request, team_slug, alert_id):
+    alert = get_object_or_404(_visible_alerts(request), pk=alert_id, status="resolved", archived_at__isnull=False)
+    alert.archived_at = None
+    alert.archived_by = None
+    alert.save(update_fields=["archived_at", "archived_by"])
+    messages.success(request, "Alert restored to Triggered Alerts.")
+    return redirect("web_team:alerts:alert_list", team_slug=request.team.slug)
 
 
 # Alert Rule CRUD

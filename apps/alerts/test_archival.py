@@ -1,0 +1,159 @@
+from django.test import TestCase
+from django.urls import reverse
+
+from apps.alerts.models import Alert, AlertRule
+from apps.dashboard.services import build_team_operations_dashboard
+from apps.devices.models import Device, Site, SiteMembershipAccess
+from apps.events.models import EmailDelivery
+from apps.teams.models import Membership, Team
+from apps.teams.roles import ROLE_MANAGER, ROLE_OPERATOR, ROLE_OWNER
+from apps.users.models import CustomUser
+
+
+class AlertArchivalTests(TestCase):
+    def setUp(self):
+        self.team = Team.objects.create(name="Alert cleanup", slug="alert-cleanup")
+        self.site = Site.objects.create(team=self.team, name="Plant A")
+        self.device = Device.objects.create(team=self.team, site=self.site, name="Power meter")
+        self.owner = CustomUser.objects.create_user(username="owner", email="owner@example.com", password="pwd")
+        Membership.objects.create(team=self.team, user=self.owner, role=ROLE_OWNER)
+        self.rule = AlertRule.objects.create(
+            team=self.team,
+            site=self.site,
+            device=self.device,
+            name="High power",
+            telemetry_key="active_power",
+            condition="gt",
+            threshold=1200,
+            notify_email=False,
+        )
+        self.active = Alert.objects.create(team=self.team, rule=self.rule, device=self.device, trigger_value=1500)
+        self.resolved = Alert.objects.create(
+            team=self.team, rule=self.rule, device=self.device, trigger_value=1300, status="resolved"
+        )
+        self.client.force_login(self.owner)
+
+    def url(self, name, *args):
+        return reverse(f"web_team:alerts:{name}", args=[self.team.slug, *args])
+
+    def test_resolved_alert_can_be_archived_and_restored_without_deleting_history(self):
+        delivery = EmailDelivery.objects.create(
+            team=self.team,
+            alert=self.resolved,
+            recipient="owner@example.com",
+            notification_type=EmailDelivery.NotificationType.ALERT_TRIGGERED,
+        )
+        current = self.client.get(self.url("alert_list"))
+        self.assertContains(current, f'id="alert-row-{self.resolved.pk}"')
+        self.assertContains(current, "Archive all resolved (1)")
+        self.assertEqual(self.client.get(self.url("archive_alert", self.resolved.pk)).status_code, 405)
+
+        response = self.client.post(self.url("archive_alert", self.resolved.pk))
+        self.assertRedirects(response, self.url("alert_list"))
+        self.resolved.refresh_from_db()
+        self.assertIsNotNone(self.resolved.archived_at)
+        self.assertEqual(self.resolved.archived_by, self.owner)
+        self.assertTrue(Alert.objects.filter(pk=self.resolved.pk).exists())
+        self.assertEqual(EmailDelivery.objects.get(pk=delivery.pk).alert_id, self.resolved.pk)
+        self.assertNotContains(self.client.get(self.url("alert_list")), f'id="alert-row-{self.resolved.pk}"')
+        self.assertNotIn(self.resolved, build_team_operations_dashboard(self.team)["recent_alerts"])
+
+        archived = self.client.get(self.url("alert_list"), {"view": "archived"})
+        self.assertContains(archived, f'id="alert-row-{self.resolved.pk}"')
+        self.assertContains(archived, "Restore")
+        self.assertEqual(self.client.post(self.url("restore_alert", self.resolved.pk)).status_code, 302)
+        self.resolved.refresh_from_db()
+        self.assertIsNone(self.resolved.archived_at)
+        self.assertIsNone(self.resolved.archived_by)
+        self.assertContains(self.client.get(self.url("alert_list")), f'id="alert-row-{self.resolved.pk}"')
+
+    def test_only_resolved_alerts_can_be_archived_and_actions_are_permission_scoped(self):
+        self.assertEqual(self.client.post(self.url("archive_alert", self.active.pk)).status_code, 404)
+        self.assertEqual(self.client.post(self.url("restore_alert", self.resolved.pk)).status_code, 404)
+
+        operator = CustomUser.objects.create_user(username="operator", email="operator@example.com", password="pwd")
+        Membership.objects.create(team=self.team, user=operator, role=ROLE_OPERATOR)
+        self.client.force_login(operator)
+        self.assertEqual(self.client.post(self.url("archive_alert", self.resolved.pk)).status_code, 403)
+        self.assertNotContains(self.client.get(self.url("alert_list")), "Archive all resolved")
+
+        other_team = Team.objects.create(name="Other", slug="other-alert-team")
+        other_site = Site.objects.create(team=other_team, name="Other plant")
+        other_device = Device.objects.create(team=other_team, site=other_site, name="Other meter")
+        other_rule = AlertRule.objects.create(
+            team=other_team,
+            site=other_site,
+            device=other_device,
+            name="Other rule",
+            telemetry_key="power",
+            condition="gt",
+            threshold=10,
+            notify_email=False,
+        )
+        other_alert = Alert.objects.create(
+            team=other_team, rule=other_rule, device=other_device, trigger_value=12, status="resolved"
+        )
+        self.client.force_login(self.owner)
+        self.assertEqual(self.client.post(self.url("archive_alert", other_alert.pk)).status_code, 404)
+
+    def test_site_limited_manager_can_view_only_assigned_site_but_cannot_archive(self):
+        manager = CustomUser.objects.create_user(username="manager", email="manager@example.com", password="pwd")
+        membership = Membership.objects.create(team=self.team, user=manager, role=ROLE_MANAGER)
+        SiteMembershipAccess.objects.create(team=self.team, membership=membership, site=self.site)
+        hidden_site = Site.objects.create(team=self.team, name="Plant B")
+        hidden_device = Device.objects.create(team=self.team, site=hidden_site, name="Hidden meter")
+        hidden_rule = AlertRule.objects.create(
+            team=self.team,
+            site=hidden_site,
+            device=hidden_device,
+            name="Hidden rule",
+            telemetry_key="power",
+            condition="gt",
+            threshold=10,
+            notify_email=False,
+        )
+        hidden_alert = Alert.objects.create(
+            team=self.team, rule=hidden_rule, device=hidden_device, trigger_value=12, status="resolved"
+        )
+        self.client.force_login(manager)
+        page = self.client.get(self.url("alert_list"))
+        self.assertContains(page, f'id="alert-row-{self.resolved.pk}"')
+        self.assertNotContains(page, f'id="alert-row-{hidden_alert.pk}"')
+        self.assertNotContains(page, "Archive all resolved")
+        self.assertNotContains(page, f'aria-label="Archive alert {self.rule.name}')
+        self.assertEqual(self.client.post(self.url("archive_alert", hidden_alert.pk)).status_code, 403)
+        self.assertEqual(self.client.post(self.url("archive_resolved_alerts")).status_code, 403)
+        self.resolved.refresh_from_db()
+        self.active.refresh_from_db()
+        hidden_alert.refresh_from_db()
+        self.assertIsNone(self.resolved.archived_at)
+        self.assertIsNone(self.active.archived_at)
+        self.assertIsNone(hidden_alert.archived_at)
+
+    def test_bulk_archive_only_moves_resolved_alerts_and_restore_remains_available(self):
+        another_resolved = Alert.objects.create(
+            team=self.team, rule=self.rule, device=self.device, trigger_value=1400, status="resolved"
+        )
+        self.assertEqual(self.client.post(self.url("archive_resolved_alerts")).status_code, 302)
+        self.active.refresh_from_db()
+        self.resolved.refresh_from_db()
+        another_resolved.refresh_from_db()
+        self.assertIsNone(self.active.archived_at)
+        self.assertEqual(self.resolved.archived_by, self.owner)
+        self.assertIsNotNone(another_resolved.archived_at)
+        self.assertNotContains(self.client.get(self.url("alert_list")), "Archive all resolved")
+        archived = self.client.get(self.url("alert_list"), {"view": "archived"})
+        self.assertContains(archived, f'id="alert-row-{self.resolved.pk}"')
+        self.assertContains(archived, f'id="alert-row-{another_resolved.pk}"')
+        self.assertNotContains(archived, f'id="alert-row-{self.active.pk}"')
+
+    def test_alert_history_is_paginated(self):
+        for index in range(26):
+            Alert.objects.create(
+                team=self.team, rule=self.rule, device=self.device, trigger_value=1300 + index, status="resolved"
+            )
+        first_page = self.client.get(self.url("alert_list"))
+        self.assertEqual(len(first_page.context["alerts"]), 25)
+        self.assertContains(first_page, "Page 1 of 2")
+        second_page = self.client.get(self.url("alert_list"), {"page": 2})
+        self.assertEqual(len(second_page.context["alerts"]), 3)

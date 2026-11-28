@@ -19,7 +19,7 @@
             {{ alert.rule.get_severity_display }}
         </span>
     </td>
-    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">{{ alert.triggered_at|timesince }} ago</td>
+    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-400">{{ alert.triggered_at|timesince }} ago{% if show_archived %}<div class="mt-1 text-xs">Archived {{ alert.archived_at|timesince }} ago</div>{% endif %}</td>
     <td class="px-6 py-4 whitespace-nowrap">
         <span class="px-2 py-1 text-xs font-medium rounded-full
             {% if alert.status == 'active' %}bg-red-100 text-red-700
@@ -73,6 +73,15 @@
             <span class="text-xs text-gray-400">
                 Seen by {{ alert.acknowledged_by.get_full_name|default:alert.acknowledged_by.username }} · acknowledgment does not mark the issue resolved
             </span>
+            {% endif %}
+            {% if alert.status == 'resolved' %}
+                {% has_perm 'manage_alerts' as can_manage_alerts %}
+                {% if can_manage_alerts and not nav_permissions.site_limited %}
+                <form method="post" action="{% if show_archived %}{% url 'web_team:alerts:restore_alert' request.team.slug alert.id %}{% else %}{% url 'web_team:alerts:archive_alert' request.team.slug alert.id %}{% endif %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-xs btn-outline" aria-label="{% if show_archived %}Restore{% else %}Archive{% endif %} alert {{ alert.rule.name }} from {{ alert.device.name }}">{% if show_archived %}Restore{% else %}Archive{% endif %}</button>
+                </form>
+                {% endif %}
             {% endif %}
         </div>
     </td>

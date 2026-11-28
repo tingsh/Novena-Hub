@@ -113,6 +113,10 @@ class Alert(BaseTeamModel):
     resolved_at = models.DateTimeField(null=True, blank=True)
     acknowledged_at = models.DateTimeField(null=True, blank=True)
     acknowledged_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
+    archived_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    archived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="archived_alerts"
+    )
 
     trigger_value = models.FloatField()  # The value that triggered the alert
     resolved_value = models.FloatField(null=True, blank=True)  # The reading that cleared the alert

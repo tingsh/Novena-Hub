@@ -559,7 +559,9 @@ def build_team_operations_dashboard(team, *, include_impact=False, impact_site_i
     active_rules = list(active_rules_qs)
     active_rule_count = len(active_rules)
     active_alerts = list(active_alerts_qs[:10])
-    recent_alerts_qs = Alert.objects.filter(device__team=team).select_related("device", "rule")
+    recent_alerts_qs = Alert.objects.filter(device__team=team, archived_at__isnull=True).select_related(
+        "device", "rule"
+    )
     ticket_qs = MaintenanceTicket.objects.filter(team=team)
     pm_qs = PreventiveSchedule.objects.filter(team=team)
     if visible_site_ids is not None:
