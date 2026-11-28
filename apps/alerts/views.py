@@ -1,6 +1,7 @@
 from urllib.parse import urlencode
 
 from django.contrib import messages
+from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
@@ -11,6 +12,7 @@ from django.views.generic import CreateView, DeleteView, ListView, UpdateView
 from apps.devices.datapoint_maps import effective_register_map
 from apps.devices.models import Device
 from apps.devices.solution_profiles import recommended_alerts_for_device
+from apps.maintenance.models import MaintenanceTicket
 from apps.teams.decorators import require_permission
 from apps.teams.mixins import PermissionRequiredMixin
 from apps.teams.roles import visible_site_ids, visible_sites
@@ -84,6 +86,19 @@ def restore_alert(request, team_slug, alert_id):
     alert.save(update_fields=["archived_at", "archived_by"])
     messages.success(request, "Alert restored to Triggered Alerts.")
     return redirect("web_team:alerts:alert_list", team_slug=request.team.slug)
+
+
+@require_permission("manage_alerts")
+@require_POST
+def delete_alert(request, team_slug, alert_id):
+    alert = get_object_or_404(_visible_alerts(request), pk=alert_id)
+    was_archived = alert.archived_at is not None
+    with transaction.atomic():
+        MaintenanceTicket.objects.filter(team=request.team, alert_reference=str(alert.pk)).update(alert_reference="")
+        alert.delete()
+    messages.success(request, "Alert permanently deleted.")
+    url = reverse("web_team:alerts:alert_list", args=[request.team.slug])
+    return redirect(f"{url}?view=archived" if was_archived else url)
 
 
 # Alert Rule CRUD
