@@ -1,1 +1,34 @@
-<section class="m-section m-journey"><div class="m-wrap"><div class="m-section-head"><p class="m-eyebrow">{{ self.eyebrow }}</p><h2>{{ self.title }}</h2>{% if self.intro %}<p>{{ self.intro }}</p>{% endif %}</div><ol class="m-journey-list">{% for step in self.steps %}<li><span class="m-step-number">{{ step.number }}</span><h3>{{ step.title }}</h3><p>{{ step.detail }}</p></li>{% endfor %}</ol></div></section>
+<section class="m-section m-journey" aria-label="How Novena works">
+  <div class="m-wrap">
+    <div class="m-section-head">
+      <p class="m-eyebrow">{{ self.eyebrow }}</p>
+      <h2>{{ self.title }}</h2>
+      {% if self.intro %}<p>{{ self.intro }}</p>{% endif %}
+    </div>
+    <ol class="m-journey-list">
+      {% for step in self.steps %}
+      <li class="m-journey-step">
+        <div class="m-journey-visual" aria-hidden="true">
+          {% if forloop.counter == 1 %}
+          <svg class="m-journey-equipment" viewBox="0 0 220 112" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="11" y="25" width="74" height="64" rx="7"/><path d="M25 25V14h46v11M25 43h46M29 59h13m13 0h16M29 73h42"/><circle cx="75" cy="60" r="3"/><path d="M85 56h42" class="m-diagram-link"/><rect x="127" y="36" width="82" height="48" rx="7"/><path d="M140 53h38M140 65h24"/><circle cx="193" cy="63" r="4" class="m-diagram-dot"/>
+          </svg>
+          <span class="m-visual-caption">Equipment <span aria-hidden="true">→</span> Gateway</span>
+          {% elif forloop.counter == 2 %}
+          <div class="m-visual-assignment"><span>Gateway <b>GW–01</b></span><span class="m-visual-assignment-link"></span><span>Site <b>Site A</b></span></div>
+          <span class="m-visual-caption">Assigned to your site</span>
+          {% elif forloop.counter == 3 %}
+          <div class="m-visual-mapping"><span>Signal <b>Unit</b></span><span>Power <b>kW</b></span><span>Temperature <b>°C</b></span></div>
+          <span class="m-visual-caption">Readable signal mapping</span>
+          {% else %}
+          <div class="m-visual-monitor"><span>Dashboard · site view</span><svg viewBox="0 0 160 48" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 39L27 31L49 35L73 17L94 22L117 10L136 17L158 7"/></svg><div><i></i> Reading fresh <b>Alert rules</b></div></div>
+          <span class="m-visual-caption">Signals in context</span>
+          {% endif %}
+        </div>
+        <div class="m-journey-copy"><span class="m-step-number">{{ step.number }}</span><h3>{{ step.title }}</h3><p>{{ step.detail }}</p></div>
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="m-journey-note">Illustrative workflow. Equipment and configuration vary by site.</p>
+  </div>
+</section>

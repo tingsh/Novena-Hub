@@ -4,6 +4,10 @@
 
 After deploying code and running migrations, run `python manage.py bootstrap_marketing --refresh --configure-domain` **once**. It imports the tracked media into Wagtail, updates the four public marketing pages and home page, creates `/resources/` with three guides, and sets the default Wagtail hostname to `MARKETING_SITE_DOMAIN`. Subsequent runs without `--refresh` only import missing assets and create missing guides; they do not overwrite editor changes. Do not re-run `--refresh` after editors have updated copy or images.
 
+## Existing homepage redesign rollout
+
+The physical-operations redesign changes shared marketing styles and the homepage's Wagtail copy. Preview the targeted copy update with `python manage.py update_marketing_homepage`; it reports whether the existing page matches the reviewed baseline and makes no changes. After reviewing the page and its existing media in the target environment, run `python manage.py update_marketing_homepage --apply` to publish a new Wagtail revision. Re-running it is a no-op. It preserves image references and stops if an editor has changed the affected copy or section order; resolve that difference in Wagtail rather than using the broad bootstrap refresh. Verify the public homepage, signup and demo links, and responsive diagram after deployment. No new environment variable, migration, or service is required.
+
 Set `MARKETING_SITE_DOMAIN=www.novenaplatform.com` and `APP_DOMAIN=app.novenaplatform.com` in production. Configure the public web server to redirect `novenaplatform.com` to `https://www.novenaplatform.com`, and route both public and app hosts to Django. Verify HTTPS, `ALLOWED_HOSTS`, and login/signup links on the production build. The marketing page canonical URLs point to `www`; Wagtail serves sitemap entries for the live pages. `robots.txt` blocks authenticated routes and the draft legal pages.
 
 ## Review gates before public launch
