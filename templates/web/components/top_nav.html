@@ -41,7 +41,7 @@
           <a href="{% if team %}{% url 'web_team:home' team.slug %}{% else %}{% url 'teams:manage_teams' %}{% endif %}" class="btn btn-outline hidden rounded-md border-slate-300 text-sm font-bold text-slate-800 sm:inline-flex">Open app</a>
           {% endblock %}
           <details class="dropdown dropdown-end">
-            <summary class="flex h-12 w-12 cursor-pointer list-none items-center justify-center rounded-full border border-[#2c6474] bg-[#3b7889] text-2xl font-bold text-white shadow-sm transition-colors hover:bg-[#2d6676] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500" aria-label="{{ user.get_display_name }} profile menu">
+            <summary class="flex h-12 w-12 cursor-pointer list-none items-center justify-center rounded-full border text-2xl font-bold shadow-sm transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500" style="background-color: #24586a; border-color: #1d4c5b; color: #ffffff;" aria-label="{{ user.get_display_name }} profile menu">
               {{ user.get_display_name|first|upper }}
             </summary>
             <ul class="menu dropdown-content z-50 mt-3 w-64 rounded-lg border border-[#d4dde8] bg-[#f4f7fb] p-3 text-[#243043] shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
