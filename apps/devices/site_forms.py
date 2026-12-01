@@ -5,9 +5,7 @@ from timezone_field.forms import TimeZoneFormField
 
 from .models import Site
 
-TIMEZONE_CHOICES = [("", "Select a time zone")] + [
-    (zone, zone) for zone in sorted(available_timezones() - {"Factory"})
-]
+TIMEZONE_CHOICES = [("", "Select a time zone")] + [(zone, zone) for zone in sorted(available_timezones() - {"Factory"})]
 
 
 class SiteForm(forms.ModelForm):
