@@ -52,6 +52,8 @@ Detailed observations, fixes, commit references and test order: [2026-10-08 fact
 
 ## Recent Activity Log
 
+- 2026-12-02 (polished homepage hero preview): Added a 28px top and bottom inset to the desktop dashboard screenshot while retaining the right-edge fade and prominent two-column composition. At 1024px and below, the hero stacks the copy above a complete, centered screenshot to avoid excessive cropping. Local browser checks at 1279px, 900px, and 390px confirmed the intended layout and no horizontal overflow. The image asset and Droplet were not changed.
+
 - 2026-12-02 (full-height homepage hero preview): Extended the homepage dashboard screenshot from the hero's top edge to its bottom edge on desktop, keeping the left headline/CTA vertically centered. Added a right-edge fade into graphite so the crop is intentional. Mobile returns to the complete image without fading. Local browser inspection confirmed exact top/bottom alignment at desktop widths, no horizontal overflow at compact desktop or phone widths, and the full phone screenshot. The existing image asset and Droplet were not changed.
 
 - 2026-12-02 (taller homepage dashboard hero): Increased the desktop hero dashboard media height with a responsive cap and reduced the hero's top/bottom padding, so the screenshot fills more vertical space. Desktop uses cover positioning anchored left, cropping the right side; tablet/phone layouts retain the complete screenshot. Local browser checks at 1283px, 900px, and 390px widths confirmed the intended crop, full phone image, and no horizontal overflow. The image asset and Droplet were not changed.
