@@ -4,6 +4,12 @@
 
 Do not add passwords, tokens, private keys, the production environment file, or live Dynamic Security JSON to this log or to Git.
 
+## 2026-12-01 Hub UI release and static asset verification
+
+The owner deployed merged Hub [PR #56](https://github.com/tingsh/Novena-Hub/pull/56) at `c8cf03dfe5eea819cb94ab944336ffde4f0c45b4` to this owner-only Droplet and chose to skip a pre-migration database backup. The reported Compose status showed all seven services Up, with PostgreSQL, Redis and Mosquitto healthy. The public app and sign-in pages returned HTTPS 200. Cloudflare still served an older cached stylesheet at the stable `site-tailwind.css` URL, so the live profile avatar's white initial appeared on a nearly white background.
+
+[PR #57](https://github.com/tingsh/Novena-Hub/pull/57) added content hashes to generated CSS and JS filenames. [PR #58](https://github.com/tingsh/Novena-Hub/pull/58) gave the shared profile avatar an explicit deep teal background and border with white text. The owner deployed both in a web-only rebuild/restart. A read-only SSH check found a clean detached Droplet checkout at `eb66f814c884cf516423347cb61b8334358f7cf1`; the owner reported the recreated web container Up. The live Alerts page referenced `/static/css/site-base-BThWe3EQ.css` and `/static/css/site-tailwind-C4OvphOg.css`; the new Tailwind URL returned HTTP 200 through Cloudflare. The live browser showed the avatar with a legible white initial on deep teal, and its computed styles matched the explicit colors. This confirms the UI and asset fix on the owner-only trial; it does not establish customer readiness or complete the outstanding backup/restore gate.
+
 ## 2026-11-25 live factory-energy alert replay
 
 In the owner-only DigitalOcean account, a rule on the CM4-connected Factory Replay Power Meter was enabled for active power above 1,200 W for 60 seconds. Laptop 2's PyModbus 3.9.2 factory simulator supplied normal readings below the threshold, then incident readings around 1,600–2,100 W. The live Hub browser showed fresh five-signal telemetry and the rule became Active. The owner acknowledged the alert in the browser; it showed Acknowledged with user attribution. After the simulator restarted in normal mode, the alert showed Resolved and live readings returned below the threshold. No email or other notification action was configured, so external alert delivery was not tested.
