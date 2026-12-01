@@ -25,18 +25,15 @@ export default defineConfig({
         'app': path.resolve(__dirname, './assets/javascript/app.js'),
       },
       output: {
-        // Output JS bundles to js/ directory with -bundle suffix
-        entryFileNames: `js/[name]-bundle.js`,
-        // For shared chunks, keep hash for cache busting
+        // Version every generated asset so a deployment never reuses a cached URL.
+        entryFileNames: `js/[name]-[hash].js`,
         chunkFileNames: `js/[name]-[hash].js`,
-        // For CSS and other assets
         assetFileNames: (assetInfo) => {
           if (assetInfo.name && assetInfo.name.endsWith('.css')) {
-            // Try to name CSS files like css/[entry_name].css, removing potential hash
             let baseName = path.basename(assetInfo.name, '.css');
             const hashPattern = /\.[0-9a-fA-F]{8}$/;
             baseName = baseName.replace(hashPattern, '');
-            return `css/${baseName}.css`;
+            return `css/${baseName}-[hash].css`;
           }
           // Default for other assets (fonts, images, etc.)
           return `assets/[name]-[hash][extname]`;

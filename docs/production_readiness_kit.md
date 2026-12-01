@@ -265,9 +265,11 @@ For the public marketing site on a fresh database, run the one-time content roll
 `docs/marketing_site_launch.md` after migrations. It imports the tracked images into
 Wagtail media and fills the public pages; `collectstatic` alone does not populate
 Wagtail media. Use `--refresh` only for the initial rollout, because it replaces
-edited page copy and images. Check that the public page loads both
-`/static/css/site-tailwind.css` and `/static/css/marketing.css`, and that its
-Wagtail images resolve under `/media/`.
+edited page copy and images. Check that the public page loads both versioned
+`/static/css/site-tailwind-*.css` and `/static/css/marketing-*.css` assets
+referenced by the rendered HTML, and that its Wagtail images resolve under
+`/media/`. Vite's manifest must reference new filenames when asset contents
+change; Cloudflare and Nginx cache `/static/` paths for 30 days.
 
 Deploy migrations before bringing the final app stack up. Web, worker, Beat, and MQTT consumer should run the same Git SHA.
 The site country/time-zone rollout adds `django-countries`, `django-timezone-field`, and `tzdata` to the locked production image and applies additive `devices.0042_site_country`. Take the usual database backup before migrating. Existing sites keep a blank country until edited; new Add Site and onboarding forms require a country and an explicit IANA time-zone selection. Smoke test a new site and an existing-site edit after deployment, including a site in a different time zone from the team account.
