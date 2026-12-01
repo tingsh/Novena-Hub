@@ -52,6 +52,8 @@ Detailed observations, fixes, commit references and test order: [2026-10-08 fact
 
 ## Recent Activity Log
 
+- 2026-12-02 (taller homepage dashboard hero): Increased the desktop hero dashboard media height with a responsive cap and reduced the hero's top/bottom padding, so the screenshot fills more vertical space. Desktop uses cover positioning anchored left, cropping the right side; tablet/phone layouts retain the complete screenshot. Local browser checks at 1283px, 900px, and 390px widths confirmed the intended crop, full phone image, and no horizontal overflow. The image asset and Droplet were not changed.
+
 - 2026-12-02 (homepage hero media enlargement): Enlarged the existing dashboard screenshot in the homepage hero by giving the media column more space, extending it toward the right viewport edge on desktop, and removing the surrounding frame and floating “Novena Hub · demonstration data” label. The image asset itself is unchanged. At tablet and phone widths it returns to an inset, fully visible image. Local browser checks confirmed the screenshot remains visible without horizontal overflow at desktop, tablet, and phone widths; the Droplet was not changed.
 
 - 2026-12-02 (homepage header integration): On the marketing redesign branch, made the homepage navigation a continuous graphite surface with the hero. The existing logo asset now has a visible edge against graphite; brand and nav text are light, Sign up is cyan, Request demo is outlined, and the mobile menu uses the same palette. Other marketing pages retain their cool-white navigation bar. Verified the desktop and mobile homepage in the local browser, opened the mobile menu, and confirmed the Product header stays light. No image, navigation destination, model, or Droplet change.
