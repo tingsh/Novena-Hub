@@ -9,7 +9,7 @@ import uuid
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from .models import DeviceCommand, DeviceTemplate, Gateway, GatewayInventory, Site
@@ -82,6 +82,13 @@ class GatewayClaimError(ValueError):
 def sites_for_team(team):
     """Sites a request may reference for tenant-scoped device/gateway mutations."""
     return Site.objects.filter(team=team)
+
+
+def with_device_alert_state(queryset):
+    from apps.alerts.models import Alert
+
+    unresolved = Alert.objects.filter(device_id=OuterRef("pk"), status__in=["active", "acknowledged"])
+    return queryset.annotate(_has_unresolved_alert=Exists(unresolved))
 
 
 def gateways_for_team(team):

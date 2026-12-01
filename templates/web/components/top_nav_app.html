@@ -1,5 +1,15 @@
 {% extends 'web/components/top_nav.html' %}
 {% block nav_links %}{% endblock %}
+{% block app_entry_button %}{% endblock %}
+{% block profile_theme_control %}
+<li class="mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+  <label class="flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800">
+    <span class="flex items-center gap-3"><i class="fa fa-moon text-slate-500 dark:text-slate-300" aria-hidden="true"></i>Dark theme</span>
+    <input type="checkbox" role="switch" data-theme-switch onchange="toggleDarkMode()" class="toggle toggle-sm toggle-primary" aria-label="Dark theme">
+  </label>
+</li>
+{% endblock %}
+{% block mobile_app_entry_button %}{% endblock %}
 {% block sidebar_toggle %}
 <button class="btn btn-ghost btn-sm btn-circle mr-3 hidden lg:flex text-base-content/50 hover:text-indigo-500 transition-colors" 
         @click="$dispatch('toggle-sidebar')">

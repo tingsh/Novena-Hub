@@ -4,9 +4,7 @@ import math
 import re
 import uuid
 from datetime import UTC, timedelta
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
@@ -28,6 +26,7 @@ from apps.devices.models import (
     Site,
 )
 from apps.devices.services import build_commissioning_context, visible_templates_for_team
+from apps.devices.site_forms import OnboardingSiteForm
 from apps.devices.solution_profiles import (
     get_profile,
     get_site_profile,
@@ -258,30 +257,6 @@ def _has_active_discovery_scan(run):
     return False
 
 
-def _is_valid_timezone_name(value):
-    if not value:
-        return False
-    try:
-        ZoneInfo(value)
-    except ZoneInfoNotFoundError:
-        return False
-    return True
-
-
-def _resolve_onboarding_timezone(request, site=None):
-    candidates = (
-        request.POST.get("timezone", "").strip(),
-        getattr(site, "timezone", ""),
-        getattr(request.user, "timezone", ""),
-        getattr(settings, "TIME_ZONE", ""),
-        "UTC",
-    )
-    for candidate in candidates:
-        if _is_valid_timezone_name(candidate):
-            return candidate
-    return "UTC"
-
-
 def _valid_choice_value(value, choices):
     if value in {choice[0] for choice in choices}:
         return value
@@ -394,32 +369,19 @@ def step_1_site(request, team_slug):
     site_id = request.session.get("onboarding_site_id")
     site = Site.objects.filter(id=site_id, team=request.team).first() if site_id else None
     profile = profile_for_request(request)
+    site_form = OnboardingSiteForm(instance=site)
 
     if request.method == "POST":
-        name = request.POST.get("name")
-        address = request.POST.get("address", "")
-        timezone = _resolve_onboarding_timezone(request, site)
+        site_form = OnboardingSiteForm(request.POST, instance=site)
         solution_profile = request.POST.get("solution_profile") or request.session.get(
             "solution_profile", "general_iot"
         )
-        if name:
-            if site:
-                site.name = name
-                site.address = address
-                site.timezone = timezone
-                site.solution_profile = get_profile(solution_profile).key
-                _update_site_onboarding_context(site, request)
-                site.save()
-            else:
-                site = Site.objects.create(
-                    team=request.team,
-                    name=name,
-                    address=address,
-                    timezone=timezone,
-                    solution_profile=get_profile(solution_profile).key,
-                )
-                _update_site_onboarding_context(site, request)
-                site.save(update_fields=["metadata", "updated_at"])
+        if site_form.is_valid():
+            site = site_form.save(commit=False)
+            site.team = request.team
+            site.solution_profile = get_profile(solution_profile).key
+            _update_site_onboarding_context(site, request)
+            site.save()
             request.session["onboarding_site_id"] = site.id
             request.session["solution_profile"] = site.solution_profile
             if flag_is_active(request, "business_impact_roi"):
@@ -487,6 +449,7 @@ def step_1_site(request, team_slug):
         "steps": ONBOARDING_STEPS,
         "current_step": 1,
         "site": site,
+        "site_form": site_form,
         "profile": get_site_profile(site) if site else profile,
         "setup_goal_choices": SETUP_GOAL_CHOICES,
         "operating_hours_choices": OPERATING_HOURS_CHOICES,

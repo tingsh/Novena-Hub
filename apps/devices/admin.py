@@ -32,7 +32,7 @@ from .models import (
 
 @admin.register(Site)
 class SiteAdmin(admin.ModelAdmin):
-    list_display = ("name", "team", "timezone")
+    list_display = ("name", "team", "country", "timezone")
     list_filter = ("team",)
     search_fields = ("name",)
 

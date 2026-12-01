@@ -37,7 +37,7 @@
                     {{ site.address|default:"No address specified" }}
                 </p>
                 <div class="mt-4 flex items-center text-xs text-gray-500 dark:text-gray-400">
-                    <i class="fa fa-globe mr-1"></i> {{ site.timezone }}
+                    <i class="fa fa-globe mr-1"></i> {% if site.country %}{{ site.country.name }} · {% endif %}{{ site.timezone }}
                 </div>
             </div>
             <div class="border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 px-6 py-3">

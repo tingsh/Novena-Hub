@@ -4,6 +4,7 @@ import logging
 import re
 import uuid
 from datetime import datetime
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -12,7 +13,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
@@ -35,7 +36,8 @@ from .models import (
     RpcCommand,
     Site,
 )
-from .services import gateways_for_team, sites_for_team, visible_templates_for_team
+from .services import gateways_for_team, sites_for_team, visible_templates_for_team, with_device_alert_state
+from .site_forms import SiteForm
 from .tasks import generate_template_ai_task
 from .template_ai import save_approved_template
 
@@ -222,7 +224,7 @@ class SiteDetailView(PermissionRequiredMixin, DetailView):
         from apps.telemetry.services import get_site_summary_stats
 
         context["stats"] = get_site_summary_stats(self.object)
-        site_devices = list(self.object.devices.select_related("template", "gateway"))
+        site_devices = list(with_device_alert_state(self.object.devices.select_related("template", "gateway")))
         context["direct_devices"] = [device for device in site_devices if device.gateway_id is None]
         energy_keys = {
             "active_power_total",
@@ -239,7 +241,11 @@ class SiteDetailView(PermissionRequiredMixin, DetailView):
 
         # The site inventory shows configured equipment. Discovery snapshots are historical
         # and must not be presented as a current scan or a live hardware conflict.
-        context["gateway_sections"] = list(self.object.gateways.prefetch_related("devices"))
+        context["gateway_sections"] = list(
+            self.object.gateways.prefetch_related(
+                Prefetch("devices", queryset=with_device_alert_state(Device.objects.all()))
+            )
+        )
 
         # Aggregate insights for all devices in the site
         site_insights = []
@@ -256,7 +262,7 @@ class SiteDetailView(PermissionRequiredMixin, DetailView):
 class SiteCreateView(PermissionRequiredMixin, CreateView):
     permission_required = "manage_devices"
     model = Site
-    fields = ["name", "solution_profile", "site_type", "address", "latitude", "longitude", "timezone"]
+    form_class = SiteForm
     template_name = "devices/site_form.html"
 
     def form_valid(self, form):
@@ -270,7 +276,7 @@ class SiteCreateView(PermissionRequiredMixin, CreateView):
 class SiteUpdateView(PermissionRequiredMixin, UpdateView):
     permission_required = "manage_devices"
     model = Site
-    fields = ["name", "solution_profile", "site_type", "address", "latitude", "longitude", "timezone"]
+    form_class = SiteForm
     template_name = "devices/site_form.html"
 
     def get_success_url(self):
@@ -304,15 +310,58 @@ class SiteDeleteView(PermissionRequiredMixin, DeleteView):
         return reverse_lazy("web_team:devices:site_list", args=[self.request.team.slug])
 
 
-class GatewayListView(PermissionRequiredMixin, ListView):
+class FleetListFilterMixin:
+    paginate_by = 25
+
+    def get_site_options(self):
+        if not hasattr(self, "_site_options"):
+            sites = Site.objects.filter(team=self.request.team).order_by("name", "pk")
+            self._site_options = list(visible_sites(sites, self.request.user, self.request.team, lookup="id"))
+        return self._site_options
+
+    def get_search_query(self):
+        return self.request.GET.get("q", "").strip()[:100]
+
+    def get_selected_site(self):
+        requested = self.request.GET.get("site", "")
+        return next((str(site.pk) for site in self.get_site_options() if str(site.pk) == requested), "")
+
+    def filter_fleet(self, queryset):
+        if search_query := self.get_search_query():
+            queryset = queryset.filter(name__icontains=search_query)
+        if self.request.GET.get("site"):
+            selected_site = self.get_selected_site()
+            queryset = queryset.filter(site_id=selected_site) if selected_site else queryset.none()
+        return queryset
+
+    def get_page_filter_params(self):
+        params = {}
+        if search_query := self.get_search_query():
+            params["q"] = search_query
+        if selected_site := self.get_selected_site():
+            params["site"] = selected_site
+        return params
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["site_options"] = self.get_site_options()
+        context["selected_site"] = self.get_selected_site()
+        context["search_query"] = self.get_search_query()
+        page_query = urlencode(self.get_page_filter_params())
+        context["page_query_prefix"] = f"{page_query}&" if page_query else ""
+        return context
+
+
+class GatewayListView(FleetListFilterMixin, PermissionRequiredMixin, ListView):
     permission_required = "view_devices"
     model = Gateway
     template_name = "devices/gateway_list.html"
     context_object_name = "gateways"
 
     def get_queryset(self):
-        return visible_sites(super().get_queryset(), self.request.user, self.request.team).exclude(
-            lifecycle_status="released"
+        gateways = visible_sites(super().get_queryset(), self.request.user, self.request.team)
+        return self.filter_fleet(gateways.exclude(lifecycle_status="released").select_related("site")).order_by(
+            "name", "pk"
         )
 
     def get_context_data(self, **kwargs):
@@ -328,7 +377,9 @@ class GatewayDetailView(PermissionRequiredMixin, DetailView):
     context_object_name = "gateway"
 
     def get_queryset(self):
-        return visible_sites(super().get_queryset(), self.request.user, self.request.team)
+        return visible_sites(super().get_queryset(), self.request.user, self.request.team).prefetch_related(
+            Prefetch("devices", queryset=with_device_alert_state(Device.objects.all()))
+        )
 
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
@@ -340,7 +391,7 @@ class GatewayDetailView(PermissionRequiredMixin, DetailView):
         context = super().get_context_data(**kwargs)
         from apps.telemetry.models import GatewayLog
 
-        from .models import FirmwareRelease
+        from .firmware import available_firmware_release
 
         gateway = self.object
         context["release_request"] = gateway.release_requests.first()
@@ -349,13 +400,14 @@ class GatewayDetailView(PermissionRequiredMixin, DetailView):
         context["recent_rpc"] = RpcCommand.objects.filter(gateway=gateway)[:10]
         context["recent_configs"] = GatewayConfig.objects.filter(gateway=gateway)[:5]
 
-        latest_release = FirmwareRelease.objects.filter(is_active=True).first()
-        if latest_release and latest_release.version != gateway.firmware_version:
+        latest_release = available_firmware_release(gateway)
+        if latest_release:
             context["update_available"] = True
             context["latest_release"] = latest_release
-            context["ota_signing_ready"] = latest_release.is_signed or bool(
-                getattr(settings, "NOVENA_OTA_SIGNING_PRIVATE_KEY", "")
-            )
+            context["ota_signing_ready"] = (
+                latest_release.is_signed and latest_release.expires_at and latest_release.expires_at > timezone.now()
+            ) or bool(getattr(settings, "NOVENA_OTA_SIGNING_PRIVATE_KEY", ""))
+            context["firmware_update_ready"] = context["ota_signing_ready"]
 
         return context
 
@@ -750,25 +802,39 @@ def gateway_rpc_status(request, team_slug, gateway_pk, request_id):
     )
 
 
-class DeviceListView(PermissionRequiredMixin, ListView):
+class DeviceListView(FleetListFilterMixin, PermissionRequiredMixin, ListView):
     permission_required = "view_devices"
     model = Device
     template_name = "devices/device_list.html"
     context_object_name = "devices"
 
+    def get_status_filter(self):
+        selected = self.request.GET.get("status", "all")
+        return selected if selected in {"all", "live", "delayed", "offline", "alarm"} else "all"
+
     def get_queryset(self):
-        return visible_sites(super().get_queryset(), self.request.user, self.request.team).select_related(
-            "site", "gateway", "template"
+        devices = with_device_alert_state(
+            visible_sites(super().get_queryset(), self.request.user, self.request.team).select_related(
+                "site", "gateway", "template"
+            )
         )
+        devices = self.filter_fleet(devices).order_by("name", "pk")
+        selected = self.get_status_filter()
+        if selected == "alarm":
+            return devices.filter(_has_unresolved_alert=True)
+        if selected != "all":
+            return [device for device in devices if device.freshness.status == selected]
+        return devices
+
+    def get_page_filter_params(self):
+        params = super().get_page_filter_params()
+        if (selected := self.get_status_filter()) != "all":
+            params["status"] = selected
+        return params
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        selected = self.request.GET.get("status", "all")
-        if selected not in {"all", "live", "delayed", "offline", "alarm"}:
-            selected = "all"
-        if selected != "all":
-            context["devices"] = [device for device in context["devices"] if device.freshness.status == selected]
-        context["status_filter"] = selected
+        context["status_filter"] = self.get_status_filter()
         context["active_tab"] = "devices"
         return context
 
@@ -780,7 +846,7 @@ class DeviceDetailView(PermissionRequiredMixin, DetailView):
     context_object_name = "device"
 
     def get_queryset(self):
-        return visible_sites(super().get_queryset(), self.request.user, self.request.team)
+        return with_device_alert_state(visible_sites(super().get_queryset(), self.request.user, self.request.team))
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

@@ -9,6 +9,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from django_countries.fields import CountryField
 
 from apps.teams.models import BaseTeamModel
 
@@ -29,6 +30,7 @@ class Site(BaseTeamModel):
 
     name = models.CharField(max_length=200)
     address = models.TextField(blank=True)
+    country = CountryField(blank=True, blank_label="Select a country")
     latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     timezone = models.CharField(max_length=50, default="Asia/Singapore")
@@ -535,6 +537,13 @@ class Device(BaseTeamModel):
         from apps.devices.freshness import device_freshness_state
 
         return device_freshness_state(self)
+
+    @property
+    def has_unresolved_alert(self):
+        annotated = self.__dict__.get("_has_unresolved_alert")
+        if annotated is not None:
+            return annotated
+        return self.alerts.filter(status__in=["active", "acknowledged"]).exists()
 
     @property
     def gateway_context_display(self):

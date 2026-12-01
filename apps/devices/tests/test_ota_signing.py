@@ -71,6 +71,50 @@ class OtaSigningTest(TestCase):
         with self.assertRaises(InvalidSignature):
             verify_manifest_signature(tampered, self.release.signature, public_key_b64(self.private_key))
 
+    def test_gateway_firmware_badge_requires_newer_compatible_stable_release(self):
+        self.client.force_login(self.user)
+        url = reverse("web_team:devices:gateway_detail", args=[self.team.slug, self.gateway.pk])
+
+        available = self.client.get(url)
+        self.assertContains(available, "Update Available")
+        self.assertEqual(available.context["latest_release"], self.release)
+
+        FirmwareRelease.objects.create(
+            version="1.0.0", file=SimpleUploadedFile("older.tar.gz", b"older"), is_active=True
+        )
+        self.assertEqual(self.client.get(url).context["latest_release"], self.release)
+        with override_settings(NOVENA_OTA_SIGNING_PRIVATE_KEY=""):
+            unsigned = self.client.get(url)
+            self.assertNotContains(unsigned, "Update Available")
+            self.assertContains(unsigned, "Software updates are not ready")
+
+        self.gateway.firmware_version = "1.2.0"
+        self.gateway.save(update_fields=["firmware_version"])
+        current = self.client.get(url)
+        self.assertNotContains(current, "Update Available")
+        self.assertNotIn("latest_release", current.context)
+
+        self.gateway.firmware_version = "1.1.0"
+        self.gateway.save(update_fields=["firmware_version"])
+        self.release.is_active = False
+        self.release.save(update_fields=["is_active"])
+        pilot = FirmwareRelease.objects.create(
+            version="1.3.0",
+            file=SimpleUploadedFile("pilot.tar.gz", b"pilot"),
+            channel="pilot",
+            is_active=True,
+        )
+        self.assertNotContains(self.client.get(url), "Update Available")
+
+        pilot.channel = "stable"
+        pilot.minimum_gateway_version = "1.2.0"
+        pilot.save(update_fields=["channel", "minimum_gateway_version"])
+        self.assertNotContains(self.client.get(url), "Update Available")
+
+        self.gateway.firmware_version = "unknown"
+        self.gateway.save(update_fields=["firmware_version"])
+        self.assertNotContains(self.client.get(url), "Update Available")
+
     @patch("apps.telemetry.mqtt_publisher.publish_rpc_command")
     def test_ota_endpoint_is_monitoring_only_by_default(self, mock_publish):
         self.client.force_login(self.user)

@@ -51,11 +51,11 @@
 
                     <a href="{% url 'web_team:devices:device_detail' request.team.slug device.pk %}" class="h-full bg-base-100 p-5 rounded-3xl border border-base-content/5 hover:border-primary-500/30 hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex flex-col justify-between">
                             <div class="flex items-center justify-between">
-                                <span class='h-2 w-2 rounded-full {% if device.freshness.status == "live" %}bg-green-500{% elif device.freshness.status == "delayed" %}bg-amber-500{% elif device.freshness.status == "alarm" %}bg-red-500{% else %}bg-base-300{% endif %}' title='{{ device.freshness.display }}'></span>
+                                <span class='h-2 w-2 rounded-full {% if device.freshness.status == "live" %}bg-green-500{% elif device.freshness.status == "delayed" %}bg-amber-500{% else %}bg-base-300{% endif %}' title='{{ device.freshness.display }}'></span>
                                 <i class="fa fa-arrow-right text-[10px] text-base-content/10 group-hover:text-primary-500 transition-colors"></i>
                             </div>
                             <div class="mt-2">
-                                <h5 class="text-sm font-bold text-base-content leading-tight group-hover:text-primary-600 transition-colors">{{ device.name }}</h5>
+                                <h5 class="text-sm font-bold text-base-content leading-tight group-hover:text-primary-600 transition-colors">{{ device.name }}{% if device.has_unresolved_alert %} <span class="text-xs text-red-600 dark:text-red-400">Alarm</span>{% endif %}</h5>
                                 <p class='text-[9px] text-base-content/40 uppercase tracking-widest font-mono mt-0.5'>{{ device.freshness.display }}</p>
                             </div>
                     </a>

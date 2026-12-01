@@ -13,6 +13,7 @@ from apps.events.models import EmailDelivery
 from apps.events.services import TrackedEmailDeliveryError, send_tracked_email
 
 from .forms import HijackUserForm
+from .models import SupportCase
 
 logger = logging.getLogger("novena_hub")
 
@@ -35,25 +36,44 @@ def hijack_user(request):
 @login_required
 @require_POST
 def contact_support(request):
-    category = request.POST.get("category", "General Inquiry")
+    category = request.POST.get("category", "").strip()
     subject = request.POST.get("subject", "").strip()
     message = request.POST.get("message", "").strip()
 
-    if not message:
+    if category not in SupportCase.Category.values or not subject or not message:
         return HttpResponse(
             '<div class="alert alert-error font-bold rounded-2xl py-2 px-4 text-xs text-error-content mb-4">'
-            "Message body cannot be empty!</div>",
+            "Please complete the category, subject, and message.</div>",
             status=400,
         )
 
     user = request.user
-    team_name = request.team.name if getattr(request, "team", None) else "No Team"
-    email_subject = f"[Novena Support] {category}: {subject or 'No Subject'}"
+    try:
+        validate_email(user.email)
+    except ValidationError:
+        return HttpResponse(
+            '<div class="alert alert-error font-bold rounded-2xl py-2 px-4 text-xs text-error-content mb-4">'
+            "Add a valid email address to your account before contacting support.</div>",
+            status=400,
+        )
+
+    team = getattr(request, "team", None)
+    case = SupportCase.objects.create(
+        team=team,
+        requester=user,
+        requester_name=user.get_display_name(),
+        requester_email=user.email,
+        category=category,
+        subject=subject,
+        message=message,
+    )
+    case_suffix = f"#support case ID {case.case_number}"
+    email_subject = f"[Novena Support] {subject} {case_suffix}"
     email_body = (
-        f"Support Request Details:\n"
+        f"Support Request Details ({case_suffix}):\n"
         f"------------------------\n"
         f"User: {user.get_display_name()} ({user.email})\n"
-        f"Team: {team_name}\n"
+        f"Team: {team.name if team else 'No Team'}\n"
         f"Category: {category}\n"
         f"Subject: {subject}\n\n"
         f"Message:\n"
@@ -62,27 +82,65 @@ def contact_support(request):
     )
 
     support_email = settings.PROJECT_METADATA.get("CONTACT_EMAIL", settings.DEFAULT_FROM_EMAIL)
+    support_email_sent = False
+    acknowledgement_sent = False
 
     try:
         send_tracked_email(
-            team=getattr(request, "team", None),
+            team=team,
             notification_type=EmailDelivery.NotificationType.SUPPORT_REQUEST,
             subject=email_subject,
             text_body=email_body,
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipients=[support_email],
-            user_by_email={user.email.lower(): user} if user.email else {},
-            metadata={"category": category, "request_user_id": user.id},
+            metadata={
+                "category": category,
+                "request_user_id": user.id,
+                "support_case_id": case.pk,
+                "idempotency_key": f"support-case:{case.pk}:internal",
+            },
         )
-        logger.info(f"Support email successfully sent to {support_email} from {user.email}")
-        return render(request, "support/contact_success.html")
+        support_email_sent = True
     except TrackedEmailDeliveryError as e:
-        logger.error(f"Failed to send support email: {e}")
-        return HttpResponse(
-            '<div class="alert alert-error font-bold rounded-2xl py-2 px-4 text-xs text-error-content mb-4">'
-            "Failed to deliver message. Please try again later.</div>",
-            status=500,
+        logger.error("Failed to notify support for case %s: %s", case.case_number, e)
+
+    try:
+        send_tracked_email(
+            team=team,
+            notification_type=EmailDelivery.NotificationType.SUPPORT_REQUEST,
+            subject=f"We received your request: {subject} {case_suffix}",
+            text_body=(
+                f"Hi {user.get_display_name()},\n\n"
+                f"We received your support request and assigned it {case_suffix}. "
+                "Please keep this number for follow-up.\n\n"
+                f"Category: {category}\nSubject: {subject}\n\n"
+                "Our team will review your request and reply to this email address.\n\n"
+                "Novena Support\n"
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipients=[user.email],
+            user_by_email={user.email.lower(): user},
+            metadata={
+                "category": category,
+                "request_user_id": user.id,
+                "support_case_id": case.pk,
+                "idempotency_key": f"support-case:{case.pk}:ack",
+            },
         )
+        acknowledgement_sent = True
+    except TrackedEmailDeliveryError as e:
+        logger.error("Failed to acknowledge support case %s: %s", case.case_number, e)
+
+    return render(
+        request,
+        "support/contact_success.html",
+        {
+            "case_number": case.case_number,
+            "support_email_sent": support_email_sent,
+            "acknowledgement_sent": acknowledgement_sent,
+            "support_email": support_email,
+        },
+    )
 
 
 @require_POST

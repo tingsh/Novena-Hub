@@ -535,6 +535,7 @@ class SolutionProfileOnboardingTest(TestCase):
             {
                 "name": "Boutique Hotel",
                 "address": "Orchard",
+                "country": "SG",
                 "timezone": "Asia/Singapore",
                 "setup_goals": ["energy_usage", "abnormal_reading_alerts", "other"],
                 "setup_goal_other": "Track compressor utilization",
@@ -548,6 +549,7 @@ class SolutionProfileOnboardingTest(TestCase):
         site = Site.objects.get(team=self.team, name="Boutique Hotel")
         self.assertEqual(site.solution_profile, "facilities_hvac")
         self.assertEqual(site.site_type, "")
+        self.assertEqual(site.country.code, "SG")
         self.assertEqual(site.timezone, "Asia/Singapore")
         self.assertEqual(
             site.metadata["onboarding"],
@@ -563,25 +565,27 @@ class SolutionProfileOnboardingTest(TestCase):
         )
         self.assertRedirects(response, reverse("web_team:onboarding:step_2_gateway", args=[self.team.slug]))
 
-    def test_site_step_hides_manual_timezone_selector(self):
+    def test_site_step_shows_country_and_full_timezone_selectors(self):
         site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
 
         response = self.client.get(site_url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, '<label for="timezone"')
-        self.assertNotContains(response, '<select name="timezone"')
-        self.assertContains(response, '<input type="hidden" name="timezone" id="timezone"')
-        self.assertContains(response, "Intl.DateTimeFormat().resolvedOptions().timeZone")
+        self.assertContains(response, '<select name="country" id="id_country" required')
+        self.assertContains(response, ">Singapore</option>")
+        self.assertContains(response, '<select name="timezone" id="id_timezone" required')
+        self.assertContains(response, 'value="Asia/Singapore"')
+        self.assertContains(response, 'value="Europe/London"')
+        self.assertNotContains(response, '<input type="hidden" name="timezone"')
 
-    def test_site_step_hides_site_type_and_renders_optional_context_fields(self):
+    def test_site_step_shows_optional_site_type_and_context_fields(self):
         site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
 
         response = self.client.get(site_url)
 
         self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, 'name="site_type"')
-        self.assertNotContains(response, "Site Type")
+        self.assertContains(response, 'name="site_type"')
+        self.assertContains(response, "Site Type")
         self.assertNotContains(response, 'name="setup_goal"')
         self.assertNotContains(response, '<select name="setup_goal"')
         self.assertContains(response, "What do you want Novena to help with first?")
@@ -612,7 +616,7 @@ class SolutionProfileOnboardingTest(TestCase):
         self.assertContains(response, "This helps Novena prioritize the first widgets, alerts, and recommendations.")
         self.assertContains(response, "This helps Novena avoid noisy recommendations")
 
-    def test_site_step_uses_browser_timezone_when_posted(self):
+    def test_site_step_saves_selected_country_timezone_and_site_type(self):
         site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
 
         self.client.post(
@@ -620,6 +624,7 @@ class SolutionProfileOnboardingTest(TestCase):
             {
                 "name": "Jakarta Warehouse",
                 "address": "Cakung",
+                "country": "ID",
                 "timezone": "Asia/Jakarta",
                 "site_type": "warehouse",
                 "solution_profile": "general_iot",
@@ -627,26 +632,63 @@ class SolutionProfileOnboardingTest(TestCase):
         )
 
         site = Site.objects.get(team=self.team, name="Jakarta Warehouse")
+        self.assertEqual(site.country.code, "ID")
         self.assertEqual(site.timezone, "Asia/Jakarta")
+        self.assertEqual(site.site_type, "warehouse")
 
-    def test_site_step_rejects_invalid_browser_timezone(self):
-        self.user.timezone = "Asia/Kuala_Lumpur"
-        self.user.save(update_fields=["timezone"])
+    def test_site_step_updates_existing_site_location(self):
+        site = Site.objects.create(team=self.team, name="Original", country="SG", timezone="Asia/Singapore")
+        session = self.client.session
+        session["onboarding_site_id"] = site.id
+        session.save()
         site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
 
-        self.client.post(
+        response = self.client.post(
+            site_url,
+            {
+                "name": "London Office",
+                "site_type": "office",
+                "address": "Central London",
+                "country": "GB",
+                "timezone": "Europe/London",
+            },
+        )
+
+        self.assertRedirects(response, reverse("web_team:onboarding:step_2_gateway", args=[self.team.slug]))
+        site.refresh_from_db()
+        self.assertEqual(site.name, "London Office")
+        self.assertEqual(site.site_type, "office")
+        self.assertEqual(site.country.code, "GB")
+        self.assertEqual(site.timezone, "Europe/London")
+
+    def test_site_step_rejects_invalid_timezone_without_creating_site(self):
+        site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
+
+        response = self.client.post(
             site_url,
             {
                 "name": "Fallback Facility",
                 "address": "KL",
+                "country": "MY",
                 "timezone": "Not/A_Timezone",
                 "site_type": "warehouse",
                 "solution_profile": "general_iot",
             },
         )
 
-        site = Site.objects.get(team=self.team, name="Fallback Facility")
-        self.assertEqual(site.timezone, "Asia/Kuala_Lumpur")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Select a valid choice")
+        self.assertFalse(Site.objects.filter(team=self.team, name="Fallback Facility").exists())
+
+    def test_site_step_requires_country_without_creating_site(self):
+        site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
+        response = self.client.post(
+            site_url,
+            {"name": "Missing Country", "timezone": "Asia/Singapore"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "This field is required")
+        self.assertFalse(Site.objects.filter(team=self.team, name="Missing Country").exists())
 
     def test_site_step_ignores_invalid_optional_context_values(self):
         site_url = reverse("web_team:onboarding:step_1_site", args=[self.team.slug])
@@ -656,6 +698,7 @@ class SolutionProfileOnboardingTest(TestCase):
             {
                 "name": "Invalid Context Site",
                 "address": "",
+                "country": "SG",
                 "timezone": "Asia/Singapore",
                 "setup_goals": ["surprise_me"],
                 "setup_goal_other": "Should not persist",
@@ -666,7 +709,7 @@ class SolutionProfileOnboardingTest(TestCase):
         )
 
         site = Site.objects.get(team=self.team, name="Invalid Context Site")
-        self.assertEqual(site.site_type, "")
+        self.assertEqual(site.site_type, "warehouse")
         self.assertEqual(site.metadata, {})
 
     def test_connectivity_step_marks_direct_cloud_as_coming_soon(self):

@@ -1,7 +1,10 @@
 from urllib.parse import urlencode
 
+from django.contrib import messages
+from django.db import transaction
 from django.db.models import Q
-from django.shortcuts import get_object_or_404, render
+from django.http import Http404, HttpResponseBadRequest
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -10,6 +13,7 @@ from django.views.generic import CreateView, DeleteView, ListView, UpdateView
 from apps.devices.datapoint_maps import effective_register_map
 from apps.devices.models import Device
 from apps.devices.solution_profiles import recommended_alerts_for_device
+from apps.maintenance.models import MaintenanceTicket
 from apps.teams.decorators import require_permission
 from apps.teams.mixins import PermissionRequiredMixin
 from apps.teams.roles import visible_site_ids, visible_sites
@@ -18,16 +22,22 @@ from .forms import AlertRuleForm
 from .models import Alert, AlertRule
 
 
+def _visible_alerts(request):
+    return visible_sites(Alert.objects.filter(team=request.team), request.user, request.team, lookup="device__site_id")
+
+
 class AlertListView(PermissionRequiredMixin, ListView):
     permission_required = "view_dashboard"
     model = Alert
     template_name = "alerts/alert_list.html"
     context_object_name = "alerts"
+    paginate_by = 25
 
     def get_queryset(self):
-        return visible_sites(
-            Alert.objects.filter(team=self.request.team), self.request.user, self.request.team, lookup="device__site_id"
-        ).order_by("-triggered_at")
+        alerts = _visible_alerts(self.request).select_related("rule", "device")
+        if self.request.GET.get("view") == "archived":
+            return alerts.filter(archived_at__isnull=False).order_by("-archived_at", "-pk")
+        return alerts.filter(archived_at__isnull=True).order_by("-triggered_at", "-pk")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -38,7 +48,85 @@ class AlertListView(PermissionRequiredMixin, ListView):
             rules if ids is None else rules.filter(Q(site_id__in=ids) | Q(device__site_id__in=ids)).distinct()
         )
         context["active_rule_count"] = context["rules"].filter(is_active=True).count()
+        visible_alerts = _visible_alerts(self.request)
+        context["show_archived"] = self.request.GET.get("view") == "archived"
+        context["archived_count"] = visible_alerts.filter(archived_at__isnull=False).count()
         return context
+
+
+@require_permission("manage_alerts")
+@require_POST
+def archive_alert(request, team_slug, alert_id):
+    alert = get_object_or_404(_visible_alerts(request), pk=alert_id, status="resolved", archived_at__isnull=True)
+    alert.archived_at = timezone.now()
+    alert.archived_by = request.user
+    alert.save(update_fields=["archived_at", "archived_by"])
+    messages.success(request, "Resolved alert archived. You can restore it from Archived alerts.")
+    return redirect("web_team:alerts:alert_list", team_slug=request.team.slug)
+
+
+@require_permission("manage_alerts")
+@require_POST
+def restore_alert(request, team_slug, alert_id):
+    alert = get_object_or_404(_visible_alerts(request), pk=alert_id, status="resolved", archived_at__isnull=False)
+    alert.archived_at = None
+    alert.archived_by = None
+    alert.save(update_fields=["archived_at", "archived_by"])
+    messages.success(request, "Alert restored to Triggered Alerts.")
+    return redirect("web_team:alerts:alert_list", team_slug=request.team.slug)
+
+
+@require_permission("manage_alerts")
+@require_POST
+def delete_alert(request, team_slug, alert_id):
+    alert = get_object_or_404(_visible_alerts(request), pk=alert_id, status="resolved")
+    was_archived = alert.archived_at is not None
+    with transaction.atomic():
+        MaintenanceTicket.objects.filter(team=request.team, alert_reference=str(alert.pk)).update(alert_reference="")
+        alert.delete()
+    messages.success(request, "Alert permanently deleted.")
+    url = reverse("web_team:alerts:alert_list", args=[request.team.slug])
+    return redirect(f"{url}?view=archived" if was_archived else url)
+
+
+@require_permission("manage_alerts")
+@require_POST
+def bulk_alert_action(request, team_slug):
+    action = request.POST.get("action")
+    show_archived = request.POST.get("view") == "archived"
+    allowed_actions = {"restore", "delete"} if show_archived else {"archive", "delete"}
+    if action not in allowed_actions:
+        return HttpResponseBadRequest("Invalid alert action.")
+
+    raw_ids = request.POST.getlist("alert_ids")
+    if not raw_ids or len(raw_ids) > 25 or any(not value.isdecimal() for value in raw_ids):
+        return HttpResponseBadRequest("Select up to 25 alerts from this page.")
+    alert_ids = {int(value) for value in raw_ids}
+    if len(alert_ids) != len(raw_ids):
+        return HttpResponseBadRequest("Select each alert once.")
+
+    with transaction.atomic():
+        alerts = _visible_alerts(request).filter(
+            pk__in=alert_ids,
+            status="resolved",
+            archived_at__isnull=not show_archived,
+        )
+        if len(list(alerts.select_for_update().values_list("pk", flat=True))) != len(alert_ids):
+            raise Http404("One or more alerts are unavailable. Refresh the page and try again.")
+        if action == "archive":
+            alerts.update(archived_at=timezone.now(), archived_by=request.user)
+        elif action == "restore":
+            alerts.update(archived_at=None, archived_by=None)
+        else:
+            MaintenanceTicket.objects.filter(team=request.team, alert_reference__in=map(str, alert_ids)).update(
+                alert_reference=""
+            )
+            alerts.delete()
+
+    verb = {"archive": "archived", "restore": "restored", "delete": "permanently deleted"}[action]
+    messages.success(request, f"{len(alert_ids)} alert{'s' if len(alert_ids) != 1 else ''} {verb}.")
+    url = reverse("web_team:alerts:alert_list", args=[request.team.slug])
+    return redirect(f"{url}?view=archived" if show_archived else url)
 
 
 # Alert Rule CRUD
