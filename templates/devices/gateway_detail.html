@@ -81,13 +81,12 @@
     </div>
     {% endif %}
 
-    {% if gateway.lifecycle_status != "release_pending" and gateway.lifecycle_status != "released" %}
+    {% if gateway.lifecycle_status != "release_pending" and gateway.lifecycle_status != "released" and gateway.lifecycle_status != "active" %}
     <div class="mb-6 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
         <div class="font-bold">
             {% if gateway.lifecycle_status == "claimed" %}Gateway claimed
             {% elif gateway.lifecycle_status == "bootstrap_seen" or gateway.lifecycle_status == "activating" %}Secure connection setup in progress
             {% elif gateway.lifecycle_status == "commissioning" %}Equipment setup in progress
-            {% elif gateway.lifecycle_status == "active" %}Monitoring is active
             {% elif gateway.lifecycle_status == "online" %}Gateway connected
             {% else %}Gateway setup{% endif %}
         </div>
@@ -95,7 +94,6 @@
             {% if gateway.lifecycle_status == "claimed" %}Power on the Gateway and connect it to the network. Novena will activate it automatically.
             {% elif gateway.lifecycle_status == "bootstrap_seen" or gateway.lifecycle_status == "activating" %}Novena is securely preparing this Gateway. Keep it powered on and connected.
             {% elif gateway.lifecycle_status == "commissioning" %}Novena is validating and applying the selected equipment settings. Keep the Gateway online.
-            {% elif gateway.lifecycle_status == "active" %}The Gateway is managed by Novena and sending equipment data. No action is required.
             {% elif gateway.lifecycle_status == "online" %}{% if gateway.devices.count %}The Gateway is connected with {{ gateway.devices.count }} configured equipment. Check each equipment status below before relying on its readings.{% else %}The secure connection is ready. Continue by adding or discovering equipment.{% endif %}
             {% else %}Novena is preparing this managed Gateway for monitoring.{% endif %}
         </p>
@@ -110,6 +108,18 @@
             </form>
         </div>
         {% endif %}
+    </div>
+    {% endif %}
+
+    {% if gateway.lifecycle_status == "active" and gateway.freshness.status != "live" %}
+    <div class="mb-6 rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200">
+        <p>Not connected? Check power and network first, then retry the secure connection.</p>
+        <form method="post" action="{% url 'web_team:devices:gateway_retry_activation' request.team.slug gateway.pk %}" class="mt-2">
+            {% csrf_token %}
+            <button type="submit" class="font-bold text-indigo-700 hover:text-indigo-900 dark:text-indigo-300 dark:hover:text-indigo-100">
+                <i class="fa fa-refresh mr-1"></i> Retry secure connection
+            </button>
+        </form>
     </div>
     {% endif %}
 
@@ -140,7 +150,7 @@
                             <div class="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">Firmware</div>
                             <div class="flex items-center gap-2">
                                 <span class="text-sm font-mono text-gray-900 dark:text-white">{{ gateway.firmware_version|default:"—" }}</span>
-                                {% if gateway.firmware_version != '1.2.0' and gateway.firmware_version %}
+                                {% if firmware_update_ready %}
                                     <span class="badge badge-warning text-[9px] font-black uppercase py-1 px-1.5 rounded-lg">Update Available</span>
                                 {% endif %}
                             </div>
@@ -181,9 +191,9 @@
                     {% for device in gateway.devices.all %}
                     <a href="{% url 'web_team:devices:device_detail' request.team.slug device.pk %}" class="flex items-center justify-between px-6 py-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
                         <div class="flex items-center">
-                            {% with freshness=device.freshness %}<div class='h-2 w-2 rounded-full mr-3 {% if freshness.status == "live" %}bg-green-500{% elif freshness.status == "delayed" %}bg-amber-500{% elif freshness.status == "alarm" %}bg-red-500{% else %}bg-gray-400{% endif %}'></div>{% endwith %}
+                            {% with freshness=device.freshness %}<div class='h-2 w-2 rounded-full mr-3 {% if freshness.status == "live" %}bg-green-500{% elif freshness.status == "delayed" %}bg-amber-500{% else %}bg-gray-400{% endif %}'></div>{% endwith %}
                             <div>
-                                <div class="text-sm font-medium text-gray-900 dark:text-white">{{ device.name }}</div>
+                                <div class="text-sm font-medium text-gray-900 dark:text-white">{{ device.name }}{% if device.has_unresolved_alert %} <span class="ml-1 text-xs font-semibold text-red-600 dark:text-red-400">Alarm</span>{% endif %}</div>
                                 <div class='text-xs text-gray-500'>{{ device.freshness.display }} &middot; {{ device.get_protocol_display }}</div>
                             </div>
                         </div>

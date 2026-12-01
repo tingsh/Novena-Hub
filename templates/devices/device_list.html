@@ -16,14 +16,33 @@
         {% endif %}
     </div>
 
-    <div class="mt-8 flex items-center justify-between border-b border-gray-200 dark:border-gray-700 pb-4">
-        <div class="flex flex-wrap gap-x-4 gap-y-2" aria-label="Filter devices by status">
-            <a href="{% url 'web_team:devices:device_list' request.team.slug %}" {% if status_filter == 'all' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'all' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">All</a>
-            <a href="?status=live" {% if status_filter == 'live' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'live' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Live</a>
-            <a href="?status=delayed" {% if status_filter == 'delayed' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'delayed' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Delayed</a>
-            <a href="?status=offline" {% if status_filter == 'offline' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'offline' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Offline</a>
-            <a href="?status=alarm" {% if status_filter == 'alarm' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'alarm' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Alarm</a>
+    <form method="get" class="mt-8 flex flex-wrap items-end gap-3" aria-label="Search and filter devices">
+        {% if status_filter != 'all' %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
+        <div class="min-w-48 flex-1 sm:max-w-xs">
+            <label for="device-search" class="block text-sm font-medium text-gray-700 dark:text-gray-200">Device name</label>
+            <input id="device-search" name="q" type="search" value="{{ search_query }}" placeholder="Search devices" class="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
         </div>
+        <div class="min-w-48 sm:max-w-xs">
+            <label for="device-site" class="block text-sm font-medium text-gray-700 dark:text-gray-200">Site</label>
+            <select id="device-site" name="site" class="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
+                <option value="">All sites</option>
+                {% for site in site_options %}<option value="{{ site.pk }}" {% if selected_site == site.pk|stringformat:'s' %}selected{% endif %}>{{ site.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <button type="submit" class="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">Apply</button>
+        {% if search_query or selected_site %}<a href="{% url 'web_team:devices:device_list' request.team.slug %}" class="py-2 text-sm text-gray-600 underline dark:text-gray-300">Clear</a>{% endif %}
+    </form>
+
+    <div class="mt-5 border-b border-gray-200 pb-4 dark:border-gray-700">
+        <form method="get" class="flex flex-wrap gap-x-4 gap-y-2" aria-label="Filter devices by status">
+            {% if search_query %}<input type="hidden" name="q" value="{{ search_query }}">{% endif %}
+            {% if selected_site %}<input type="hidden" name="site" value="{{ selected_site }}">{% endif %}
+            <button type="submit" name="status" value="all" {% if status_filter == 'all' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'all' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">All</button>
+            <button type="submit" name="status" value="live" {% if status_filter == 'live' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'live' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Live</button>
+            <button type="submit" name="status" value="delayed" {% if status_filter == 'delayed' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'delayed' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Delayed</button>
+            <button type="submit" name="status" value="offline" {% if status_filter == 'offline' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'offline' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Offline</button>
+            <button type="submit" name="status" value="alarm" {% if status_filter == 'alarm' %}aria-current="page"{% endif %} class="font-medium text-sm {% if status_filter == 'alarm' %}text-primary-600{% else %}text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200{% endif %}">Alarm</button>
+        </form>
     </div>
 
     <div class="mt-4 flex flex-col">
@@ -60,7 +79,8 @@
                                                     {{ device.name }}
                                                 </a>
                                             </div>
-                                            <div class="text-xs text-gray-500 dark:text-gray-400">{{ device.site.name }}</div>
+                                            <div class="text-xs text-gray-500 dark:text-gray-400">Site: {{ device.site.name }}</div>
+                                            <div class="text-xs text-gray-500 dark:text-gray-400">Gateway: {% if device.gateway %}{{ device.gateway.name }}{% else %}Direct to cloud{% endif %}</div>
                                         </div>
                                     </div>
                                 </td>
@@ -68,9 +88,10 @@
                                     {{ device.get_device_type_display }}
                                 </td>
                                 <td class='whitespace-nowrap px-3 py-4 text-sm'>
+                                    {% if device.has_unresolved_alert %}<span class="mb-1 inline-flex rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700 dark:bg-red-900/30 dark:text-red-300">Alarm</span>{% endif %}
                                     {% with freshness=device.freshness %}
                                     <div class='flex items-center'>
-                                        <div class='h-2.5 w-2.5 rounded-full mr-2 {% if freshness.status == "live" %}bg-green-500{% elif freshness.status == "delayed" %}bg-amber-500{% elif freshness.status == "alarm" %}bg-red-500{% else %}bg-gray-400{% endif %}'></div>
+                                        <div class='h-2.5 w-2.5 rounded-full mr-2 {% if freshness.status == "live" %}bg-green-500{% elif freshness.status == "delayed" %}bg-amber-500{% else %}bg-gray-400{% endif %}'></div>
                                         <span class='text-gray-700 dark:text-gray-300'>{{ freshness.display }}</span>
                                     </div>
                                     {% endwith %}
@@ -86,7 +107,7 @@
                             {% empty %}
                             <tr>
                                 <td colspan="5" class="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
-                                    {% if status_filter == 'all' %}No devices tracked yet. Add your first piece of equipment.{% else %}No devices match this status. Choose All to see the full list.{% endif %}
+                                    {% if search_query or selected_site %}No devices match these filters.{% elif status_filter == 'all' %}No devices tracked yet. Add your first piece of equipment.{% else %}No devices match this status. Choose All to see the full list.{% endif %}
                                 </td>
                             </tr>
                             {% endfor %}
@@ -96,5 +117,14 @@
             </div>
         </div>
     </div>
+    {% if page_obj.has_other_pages %}
+    <nav class="mt-5 flex items-center justify-between gap-4 text-sm text-gray-600 dark:text-gray-300" aria-label="Device pages">
+        <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        <div class="flex gap-2">
+            {% if page_obj.has_previous %}<a href="?{{ page_query_prefix }}page={{ page_obj.previous_page_number }}" class="rounded-md border border-gray-300 px-3 py-1.5 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800">Previous</a>{% endif %}
+            {% if page_obj.has_next %}<a href="?{{ page_query_prefix }}page={{ page_obj.next_page_number }}" class="rounded-md border border-gray-300 px-3 py-1.5 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800">Next</a>{% endif %}
+        </div>
+    </nav>
+    {% endif %}
 </div>
 {% endblock %}

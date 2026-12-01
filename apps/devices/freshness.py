@@ -70,16 +70,6 @@ def device_freshness_state(device, now=None):
     now = now or timezone.now()
     last_seen = getattr(device, "last_telemetry_at", None)
 
-    if getattr(device, "status", None) == "alarm":
-        if last_seen:
-            return FreshnessState(
-                status="alarm",
-                label="Alarm",
-                display=f"Alarm - last sample {compact_timesince(last_seen, now)} ago",
-                age_seconds=int((now - last_seen).total_seconds()),
-            )
-        return FreshnessState(status="alarm", label="Alarm", display="Alarm - no samples yet")
-
     if not last_seen:
         return FreshnessState(status="offline", label="Offline", display="Offline - no samples yet")
 

@@ -407,12 +407,12 @@ def _build_attention_items(team, devices, gateways, active_alerts, open_tickets,
     for device in devices:
         state = device.freshness
         gateway_state = device.gateway.freshness if device.gateway else None
-        if state.status == "alarm":
+        if device.has_unresolved_alert:
             items.append(
                 {
                     "tone": "red",
                     "title": device.name,
-                    "message": state.display,
+                    "message": f"Alarm · {state.display}",
                     "kind": "Device alarm",
                     "device": device,
                     "occurred_at": device.last_telemetry_at,
@@ -520,11 +520,12 @@ def build_team_operations_dashboard(team, *, include_impact=False, impact_site_i
     from apps.alerts.models import Alert, AlertRule
     from apps.automations.models import Automation
     from apps.devices.models import Device, Gateway, Site
+    from apps.devices.services import with_device_alert_state
     from apps.events.models import ActivityLog
     from apps.maintenance.models import MaintenanceTicket, PreventiveSchedule
 
     site_qs = Site.objects.filter(team=team)
-    device_qs = Device.objects.filter(team=team)
+    device_qs = with_device_alert_state(Device.objects.filter(team=team))
     gateway_qs = Gateway.objects.filter(team=team)
     if visible_site_ids is not None:
         site_qs = site_qs.filter(id__in=visible_site_ids)
@@ -537,6 +538,8 @@ def build_team_operations_dashboard(team, *, include_impact=False, impact_site_i
     device_health = {"live": 0, "delayed": 0, "offline": 0, "alarm": 0}
     for device in devices:
         device_health[device.freshness.status] = device_health.get(device.freshness.status, 0) + 1
+        if device.has_unresolved_alert:
+            device_health["alarm"] += 1
     gateway_health = {"live": 0, "offline": 0, "maintenance": 0}
     for gateway in gateways:
         gateway_health[gateway.freshness.status] = gateway_health.get(gateway.freshness.status, 0) + 1
@@ -610,7 +613,9 @@ def build_team_operations_dashboard(team, *, include_impact=False, impact_site_i
                     for rule in active_rules
                 ),
                 "attention_count": sum(
-                    1 for device in site_devices if device.freshness.status in {"delayed", "offline", "alarm"}
+                    1
+                    for device in site_devices
+                    if device.has_unresolved_alert or device.freshness.status in {"delayed", "offline"}
                 )
                 + sum(1 for gateway in site_gateways if gateway.freshness.status == "offline"),
             }
@@ -634,9 +639,9 @@ def build_team_operations_dashboard(team, *, include_impact=False, impact_site_i
         "device_health": device_health,
         "gateway_health": gateway_health,
         "devices_live": device_health.get("live", 0),
-        "devices_attention": device_health.get("delayed", 0)
-        + device_health.get("offline", 0)
-        + device_health.get("alarm", 0),
+        "devices_attention": sum(
+            1 for device in devices if device.has_unresolved_alert or device.freshness.status in {"delayed", "offline"}
+        ),
         "gateways_online": gateway_health.get("live", 0),
         "gateways_offline": gateway_health.get("offline", 0),
         "active_alerts_count": active_alerts_count,

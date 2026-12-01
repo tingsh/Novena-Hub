@@ -1,7 +1,7 @@
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from apps.alerts.models import AlertRule
+from apps.alerts.models import Alert, AlertRule
 from apps.devices.models import Device, DeviceTemplate, Gateway, GatewayInventory, Site
 from apps.teams.models import Membership, Team
 from apps.users.models import CustomUser
@@ -60,6 +60,53 @@ class DeviceInfrastructureTest(TestCase):
         device = Device.objects.create(team=self.team, site=self.site, name="Meter 1", template=template)
 
         self.assertFalse(AlertRule.objects.filter(device=device).exists())
+
+    def test_unresolved_alert_and_offline_freshness_appear_together(self):
+        from django.utils import timezone
+
+        device = Device.objects.create(
+            team=self.team,
+            site=self.site,
+            name="Alarm Meter",
+            device_type="power_meter",
+            protocol="modbus_tcp",
+            last_telemetry_at=timezone.now() - timezone.timedelta(minutes=5),
+        )
+        self.assertFalse(device.has_unresolved_alert)
+        rule = AlertRule.objects.create(
+            team=self.team,
+            device=device,
+            name="Power high",
+            telemetry_key="power",
+            condition="gt",
+            threshold=100,
+        )
+        alert = Alert.objects.create(team=self.team, device=device, rule=rule, trigger_value=120)
+        self.client.force_login(self.user)
+
+        list_url = reverse("web_team:devices:device_list", args=[self.team.slug])
+        for url in (list_url, f"{list_url}?status=alarm", f"{list_url}?status=offline"):
+            response = self.client.get(url)
+            self.assertContains(response, "Alarm Meter")
+            self.assertContains(response, "Offline - last sample")
+            self.assertTrue(response.context["devices"][0].has_unresolved_alert)
+
+        detail = self.client.get(reverse("web_team:devices:device_detail", args=[self.team.slug, device.pk]))
+        self.assertContains(detail, "Offline - last sample")
+        self.assertTrue(detail.context["device"].has_unresolved_alert)
+
+        alert.status = "acknowledged"
+        alert.save(update_fields=["status"])
+        acknowledged_filter = self.client.get(f"{list_url}?status=alarm")
+        self.assertEqual(len(acknowledged_filter.context["devices"]), 1)
+
+        alert.status = "resolved"
+        alert.resolved_at = timezone.now()
+        alert.save(update_fields=["status", "resolved_at"])
+        alarm_filter = self.client.get(f"{list_url}?status=alarm")
+        self.assertEqual(len(alarm_filter.context["devices"]), 0)
+        resolved_detail = self.client.get(reverse("web_team:devices:device_detail", args=[self.team.slug, device.pk]))
+        self.assertFalse(resolved_detail.context["device"].has_unresolved_alert)
 
 
 class NotificationTest(TestCase):
@@ -129,15 +176,16 @@ class DeviceFreshnessTest(TestCase):
         self.assertEqual(state.status, "offline")
         self.assertIn("Offline", state.display)
 
-    def test_alarm_status_has_priority_over_freshness(self):
+    def test_alarm_status_does_not_hide_freshness(self):
         from django.utils import timezone
 
         self.device.status = "alarm"
         self.device.last_telemetry_at = timezone.now() - timezone.timedelta(seconds=4)
         state = self.device.freshness
 
-        self.assertEqual(state.status, "alarm")
-        self.assertIn("Alarm", state.display)
+        self.assertEqual(state.status, "live")
+        self.assertIn("Live", state.display)
+        self.assertFalse(self.device.has_unresolved_alert)
 
     def test_slow_polling_interval_avoids_false_offline(self):
         from django.utils import timezone

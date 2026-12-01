@@ -17,7 +17,7 @@
                 
                 <div class="grid grid-cols-1 gap-y-6 sm:grid-cols-2 gap-x-6 max-w-4xl">
                     {% for field in form %}
-                    <div class="{% if field.name == 'address' or field.name == 'connection_config' or field.name == 'timezone' %}sm:col-span-2{% else %}sm:col-span-1{% endif %}">
+                    <div class="{% if field.name == 'address' or field.name == 'connection_config' %}sm:col-span-2{% else %}sm:col-span-1{% endif %}">
                         <label for="{{ field.id_for_label }}" class="block text-xs font-black uppercase tracking-widest text-base-content/60 mb-2">
                             {{ field.label }}
                         </label>
@@ -44,7 +44,6 @@
                     </div>
                     {% endfor %}
                 </div>
-
                 <div class="flex flex-col gap-3 border-t border-base-content/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                         {% if object %}

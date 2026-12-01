@@ -33,10 +33,13 @@
         <div class="min-w-0 flex-1">
             <h2 class="text-2xl font-bold leading-7 text-gray-900 dark:text-white sm:truncate sm:text-3xl sm:tracking-tight">{{ device.name }}</h2>
             <div class='mt-1 flex flex-wrap items-center gap-x-4 gap-y-1'>
+                {% if device.has_unresolved_alert %}
+                <span class="inline-flex rounded bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-700 dark:bg-red-900/30 dark:text-red-300">Alarm</span>
+                {% endif %}
                 {% with device_freshness=device.freshness %}
                 <div class='flex items-center'>
-                    <div id="device-freshness-dot" class='h-2.5 w-2.5 rounded-full mr-2 {% if device_freshness.status == "live" %}bg-green-500{% elif device_freshness.status == "delayed" %}bg-amber-500{% elif device_freshness.status == "alarm" %}bg-red-500{% else %}bg-gray-400{% endif %}'></div>
-                    <span id="device-freshness-display" data-last-sample="{{ device.last_telemetry_at|date:'c' }}" data-alarm="{% if device.status == 'alarm' %}true{% else %}false{% endif %}" class='text-sm text-gray-500 dark:text-gray-400 font-medium'>{{ device_freshness.display }}</span>
+                    <div id="device-freshness-dot" class='h-2.5 w-2.5 rounded-full mr-2 {% if device_freshness.status == "live" %}bg-green-500{% elif device_freshness.status == "delayed" %}bg-amber-500{% else %}bg-gray-400{% endif %}'></div>
+                    <span id="device-freshness-display" data-last-sample="{{ device.last_telemetry_at|date:'c' }}" class='text-sm text-gray-500 dark:text-gray-400 font-medium'>{{ device_freshness.display }}</span>
                 </div>
                 {% endwith %}
                 {% if device.gateway %}
@@ -619,7 +622,7 @@
         function updateDeviceFreshness() {
             const label = document.getElementById('device-freshness-display');
             const dot = document.getElementById('device-freshness-dot');
-            if (!label || !dot || label.dataset.alarm === 'true') return;
+            if (!label || !dot) return;
             const timestamps = [label.dataset.lastSample, ...Object.values(telemetryLatestTimestamps)]
                 .map(value => Date.parse(value)).filter(Number.isFinite);
             if (!timestamps.length) return;

@@ -16,7 +16,23 @@
         {% endif %}
     </div>
 
-    <div class="mt-8 overflow-hidden bg-white dark:bg-gray-800 shadow sm:rounded-md">
+    <form method="get" class="mt-8 flex flex-wrap items-end gap-3" aria-label="Search and filter Gateways">
+        <div class="min-w-48 flex-1 sm:max-w-xs">
+            <label for="gateway-search" class="block text-sm font-medium text-gray-700 dark:text-gray-200">Gateway name</label>
+            <input id="gateway-search" name="q" type="search" value="{{ search_query }}" placeholder="Search Gateways" class="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
+        </div>
+        <div class="min-w-48 sm:max-w-xs">
+            <label for="gateway-site" class="block text-sm font-medium text-gray-700 dark:text-gray-200">Site</label>
+            <select id="gateway-site" name="site" class="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-white">
+                <option value="">All sites</option>
+                {% for site in site_options %}<option value="{{ site.pk }}" {% if selected_site == site.pk|stringformat:'s' %}selected{% endif %}>{{ site.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <button type="submit" class="rounded-md bg-primary-600 px-4 py-2 text-sm font-medium text-white hover:bg-primary-700">Apply</button>
+        {% if search_query or selected_site %}<a href="{% url 'web_team:devices:gateway_list' request.team.slug %}" class="py-2 text-sm text-gray-600 underline dark:text-gray-300">Clear</a>{% endif %}
+    </form>
+
+    <div class="mt-5 overflow-hidden bg-white dark:bg-gray-800 shadow sm:rounded-md">
         <ul role="list" class="divide-y divide-gray-200 dark:divide-gray-700">
             {% for gateway in gateways %}
             <li>
@@ -29,15 +45,16 @@
                             <div class="ml-4">
                                 <div class="text-sm font-medium text-primary-600 truncate">{{ gateway.name }}</div>
                                 <div class="text-xs text-gray-500 dark:text-gray-400">SN: {{ gateway.serial_number }}</div>
-                                <div class="mt-1 text-xs text-gray-600 dark:text-gray-300">
-                                    {% if gateway.lifecycle_status == "claimed" %}Claimed — power on and connect the Gateway
-                                    {% elif gateway.lifecycle_status == "bootstrap_seen" or gateway.lifecycle_status == "activating" %}Secure setup in progress — keep the Gateway online
-                                    {% elif gateway.lifecycle_status == "commissioning" %}Equipment setup in progress
-                                    {% elif gateway.lifecycle_status == "active" %}Monitoring active — no action needed
-                                    {% elif gateway.lifecycle_status == "online" %}{% if gateway.devices.count %}Connected — {{ gateway.devices.count }} configured equipment{% else %}Connected — ready to add equipment{% endif %}
-                                    {% elif gateway.lifecycle_status == "release_pending" %}Secure release in progress
-                                    {% else %}{{ gateway.get_lifecycle_status_display }}{% endif %}
-                                </div>
+                                {% if gateway.lifecycle_status != "active" %}
+                                    <div class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                                        {% if gateway.lifecycle_status == "claimed" %}Claimed — power on and connect the Gateway
+                                        {% elif gateway.lifecycle_status == "bootstrap_seen" or gateway.lifecycle_status == "activating" %}Secure setup in progress — keep the Gateway online
+                                        {% elif gateway.lifecycle_status == "commissioning" %}Equipment setup in progress
+                                        {% elif gateway.lifecycle_status == "online" %}{% if gateway.devices.count %}Connected — {{ gateway.devices.count }} configured equipment{% else %}Connected — ready to add equipment{% endif %}
+                                        {% elif gateway.lifecycle_status == "release_pending" %}Secure release in progress
+                                        {% else %}{{ gateway.get_lifecycle_status_display }}{% endif %}
+                                    </div>
+                                {% endif %}
                             </div>
                         </div>
                         <div class="flex items-center space-x-8">
@@ -63,10 +80,19 @@
             </li>
             {% empty %}
             <li class="px-4 py-12 text-center text-gray-500 dark:text-gray-400 italic">
-                No managed Gateways yet. Claim one using its serial number and current claim code.
+                {% if search_query or selected_site %}No Gateways match these filters.{% else %}No managed Gateways yet. Claim one using its serial number and current claim code.{% endif %}
             </li>
             {% endfor %}
         </ul>
     </div>
+    {% if page_obj.has_other_pages %}
+    <nav class="mt-5 flex items-center justify-between gap-4 text-sm text-gray-600 dark:text-gray-300" aria-label="Gateway pages">
+        <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        <div class="flex gap-2">
+            {% if page_obj.has_previous %}<a href="?{{ page_query_prefix }}page={{ page_obj.previous_page_number }}" class="rounded-md border border-gray-300 px-3 py-1.5 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800">Previous</a>{% endif %}
+            {% if page_obj.has_next %}<a href="?{{ page_query_prefix }}page={{ page_obj.next_page_number }}" class="rounded-md border border-gray-300 px-3 py-1.5 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-800">Next</a>{% endif %}
+        </div>
+    </nav>
+    {% endif %}
 </div>
 {% endblock %}

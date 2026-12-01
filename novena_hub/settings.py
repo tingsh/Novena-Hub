@@ -116,6 +116,7 @@ PROJECT_APPS = [
     "apps.maintenance",
     "apps.automations",
     "apps.impact.apps.ImpactConfig",
+    "apps.support",
 ]
 
 # MQTT Settings

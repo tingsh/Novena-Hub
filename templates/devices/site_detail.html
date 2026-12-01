@@ -29,6 +29,7 @@
             <h2 class="text-4xl font-extrabold leading-tight text-base-content font-heading tracking-tight sm:truncate">{{ site.name }}</h2>
             <div class="mt-2 flex flex-col sm:mt-0 sm:flex-row sm:flex-wrap sm:space-x-6 text-sm text-base-content/50 font-light">
                 <div class="mt-2 flex items-center"><i class="fa fa-map-marker-alt mr-2 text-primary-500/70"></i>{{ site.address|default:"No address specified" }}</div>
+                {% if site.country %}<div class="mt-2 flex items-center"><i class="fa fa-globe mr-2 text-primary-500/70"></i>{{ site.country.name }}</div>{% endif %}
                 <div class="mt-2 flex items-center"><i class="fa fa-clock mr-2 text-primary-500/70"></i>{{ site.timezone }}</div>
             </div>
         </div>
@@ -169,9 +170,9 @@
                         <a href="{% url 'web_team:devices:device_detail' request.team.slug device.pk %}" class="group bg-base-100 p-5 rounded-3xl border border-base-content/5 hover:shadow-xl transition-all">
                              <div class="flex items-center justify-between mb-4">
                                 <span class="text-[10px] font-black uppercase tracking-widest text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-500/10 px-2 py-0.5 rounded-lg">Cloud-Native</span>
-                                <span class='h-2 w-2 rounded-full {% if device.freshness.status == "live" %}bg-green-500{% elif device.freshness.status == "delayed" %}bg-amber-500{% elif device.freshness.status == "alarm" %}bg-red-500{% else %}bg-base-300{% endif %}' title='{{ device.freshness.display }}'></span>
+                                <span class='h-2 w-2 rounded-full {% if device.freshness.status == "live" %}bg-green-500{% elif device.freshness.status == "delayed" %}bg-amber-500{% else %}bg-base-300{% endif %}' title='{{ device.freshness.display }}'></span>
                              </div>
-                             <h5 class="text-sm font-bold text-base-content">{{ device.name }}</h5>
+                             <h5 class="text-sm font-bold text-base-content">{{ device.name }}{% if device.has_unresolved_alert %} <span class="text-xs text-red-600 dark:text-red-400">Alarm</span>{% endif %}</h5>
                              <p class='text-[10px] text-base-content/40 uppercase tracking-widest font-mono mt-1'>{{ device.freshness.display }}</p>
                         </a>
                     {% endfor %}

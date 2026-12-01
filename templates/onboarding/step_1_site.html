@@ -30,13 +30,20 @@
             <form method="post">
                 {% csrf_token %}
                 <input type="hidden" name="solution_profile" value="{{ profile.key }}">
-                <input type="hidden" name="timezone" id="timezone" value="{{ site.timezone|default:'' }}">
                 <div class="space-y-6">
                     <div>
                         <label for="name" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Site Name</label>
                         <input type="text" name="name" id="name" required placeholder="e.g., {{ profile.site_placeholder }}"
-                            value="{{ site.name|default:'' }}"
+                            value="{{ site_form.name.value|default:'' }}"
                             class="block w-full px-4 py-3 rounded-xl border-gray-200 dark:border-gray-700 dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-indigo-500 focus:border-indigo-500 transition">
+                        {% if site_form.name.errors %}<p class="mt-2 text-sm text-error">{{ site_form.name.errors.0 }}</p>{% endif %}
+                    </div>
+
+                    <div>
+                        <label for="id_site_type" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Site Type <span class="text-gray-400">(Optional)</span></label>
+                        <input type="text" name="site_type" id="id_site_type" value="{{ site_form.site_type.value|default:'' }}" placeholder="e.g., hotel, clinic, warehouse"
+                            class="block w-full px-4 py-3 rounded-xl border-gray-200 dark:border-gray-700 dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-indigo-500 focus:border-indigo-500 transition">
+                        {% if site_form.site_type.errors %}<p class="mt-2 text-sm text-error">{{ site_form.site_type.errors.0 }}</p>{% endif %}
                     </div>
 
                     <div>
@@ -81,7 +88,28 @@
                     <div>
                         <label for="address" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Location/Address (Optional)</label>
                         <textarea name="address" id="address" rows="3" placeholder="Street, Building, Unit#"
-                            class="block w-full px-4 py-3 rounded-xl border-gray-200 dark:border-gray-700 dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-indigo-500 focus:border-indigo-500 transition">{{ site.address|default:'' }}</textarea>
+                            class="block w-full px-4 py-3 rounded-xl border-gray-200 dark:border-gray-700 dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-indigo-500 focus:border-indigo-500 transition">{{ site_form.address.value|default:'' }}</textarea>
+                    </div>
+
+                    <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                        <div>
+                            <label for="id_country" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Country</label>
+                            <select name="country" id="id_country" required class="block w-full px-4 py-3 rounded-xl border-gray-200 dark:border-gray-700 dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-indigo-500 focus:border-indigo-500 transition">
+                                {% for value, label in site_form.country.field.choices %}
+                                <option value="{{ value }}" {% if value == site_form.country.value %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            {% if site_form.country.errors %}<p class="mt-2 text-sm text-error">{{ site_form.country.errors.0 }}</p>{% endif %}
+                        </div>
+                        <div>
+                            <label for="id_timezone" class="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Time zone</label>
+                            <select name="timezone" id="id_timezone" required class="block w-full px-4 py-3 rounded-xl border-gray-200 dark:border-gray-700 dark:bg-gray-900 text-gray-900 dark:text-white focus:ring-indigo-500 focus:border-indigo-500 transition">
+                                {% for value, label in site_form.timezone.field.choices %}
+                                <option value="{{ value }}" {% if value == site_form.timezone.value %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            {% if site_form.timezone.errors %}<p class="mt-2 text-sm text-error">{{ site_form.timezone.errors.0 }}</p>{% endif %}
+                        </div>
                     </div>
 
                     {% flag "business_impact_roi" %}
@@ -143,14 +171,6 @@
 </div>
 <script>
     (function () {
-        var timezoneInput = document.getElementById("timezone");
-        if (timezoneInput && window.Intl) {
-            var browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-            if (browserTimezone) {
-                timezoneInput.value = browserTimezone;
-            }
-        }
-
         window.initOnboardingSetupGoals = function () {
             var otherField = document.getElementById("setup-goal-other");
             var otherCheckbox = document.querySelector("[data-setup-goal-other-toggle]");
