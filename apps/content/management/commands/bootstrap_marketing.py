@@ -61,7 +61,7 @@ def journey():
         "marketing_journey",
         {
             "eyebrow": "How Novena works",
-            "title": "From the edge to an operating view.",
+            "title": "From the edge to an operating view",
             "intro": "Four steps from the first connection to a useful dashboard.",
             "steps": [
                 {
@@ -206,7 +206,7 @@ class Command(BaseCommand):
 
     def refresh_pages(self, home, img):
         home.hero_tagline = "Novena Platform"
-        home.hero_title = "The platform for physical operations."
+        home.hero_title = "The platform for physical operations"
         home.hero_subtitle = "See what is happening across sites, equipment, and teams—with the context to act."
         home.hero_cta_text, home.hero_cta_url = "Sign up", "/accounts/signup/"
         home.hero_secondary_cta_text, home.hero_secondary_cta_url = "Request demo", "/about/#contact"
@@ -215,19 +215,19 @@ class Command(BaseCommand):
         home.seo_title = "Physical operations platform"
         home.search_description = "See sites, equipment, signals, and alerts in one clear operational view with Novena Platform."
         home.body = [
-            journey(),
             media(
                 img["factory"],
                 "The operating problem",
-                "Start with the work on the ground.",
+                "Start with the work on the ground",
                 "Choose a site and an operational question. Give the team one shared view of the equipment and readings behind it.",
                 reverse=True,
                 link=("Explore solutions", "/solutions/"),
             ),
+            journey(),
             media(
                 img.get("gateway-claim") or img["energy"],
                 "Guided onboarding",
-                "Know where each reading comes from.",
+                "Know where each reading comes from",
                 "Gateway ownership, site assignment, and device templates give every signal its name, unit, and context.",
                 kind="product" if img.get("gateway-claim") else "photo",
                 reverse=True,
@@ -235,20 +235,20 @@ class Command(BaseCommand):
             ),
             photo_grid(
                 img,
-                title="Start where visibility matters most.",
+                title="Start where visibility matters most",
                 intro="Energy, cold chain, manufacturing, or facilities—choose a first use case your team can verify.",
             ),
             media(
                 img.get("alerts-screen") or img["manufacturing"],
                 "From monitoring to action",
-                "Spot changes that need attention.",
+                "Spot changes that need attention",
                 "See the device and site behind an alert, then review the trend and decide what to do next.",
                 kind="product" if img.get("alerts-screen") else "photo",
                 reverse=True,
                 link=("See how it works", "/product/"),
             ),
             cta(
-                "Put your first site in view.",
+                "Put your first site in view",
                 "Create an account to begin setup. If you need help choosing a first equipment group, request a demo.",
                 secondary="Request demo",
                 secondary_url="/about/#contact",
