@@ -60,36 +60,41 @@ def journey():
     return block(
         "marketing_journey",
         {
-            "eyebrow": "From edge to evidence",
-            "title": "A clear path from equipment to a trusted reading.",
-            "intro": "Start with one useful signal. Carry its identity and context through each setup step.",
+            "eyebrow": "How Novena works",
+            "title": "From the edge to an operating view",
+            "intro": "Four steps from the first connection to a useful dashboard.",
             "steps": [
                 {
                     "number": "01",
                     "title": "Connect",
-                    "detail": "Place a Gateway near the equipment and confirm field connectivity.",
+                    "detail": "Connect a Gateway to supported equipment.",
                 },
                 {
                     "number": "02",
                     "title": "Claim",
-                    "detail": "Assign the Gateway to the right team and site in Novena Hub.",
+                    "detail": "Assign the Gateway to your team and site.",
                 },
                 {
                     "number": "03",
                     "title": "Apply a template",
-                    "detail": "Map device signals and units with a reusable template.",
+                    "detail": "Map readings to names and units.",
                 },
                 {
                     "number": "04",
-                    "title": "Trust the signal",
-                    "detail": "Check freshness, thresholds, and a readable trend before operators act.",
+                    "title": "Monitor",
+                    "detail": "See freshness, trends, and alerts in one view.",
                 },
             ],
         },
     )
 
 
-def photo_grid(img):
+def photo_grid(
+    img,
+    *,
+    title="One platform. Four practical starting points.",
+    intro="Choose a use case that makes the first site measurable.",
+):
     cards = [
         ("energy", "01 / Energy", "Understand every peak", "/solutions/#energy"),
         ("cold-chain", "02 / Cold chain", "Protect what must stay cold", "/solutions/#cold-chain"),
@@ -100,8 +105,8 @@ def photo_grid(img):
         "marketing_photo_grid",
         {
             "eyebrow": "Where Novena works",
-            "title": "One platform. Four practical starting points.",
-            "intro": "Choose a use case that makes the first site measurable.",
+            "title": title,
+            "intro": intro,
             "cards": [
                 {"image": img[key].id, "image_alt": img[key].title, "label": label, "title": title, "link_url": url}
                 for key, label, title, url in cards
@@ -127,14 +132,22 @@ def solution(img, key, eyebrow, title, body, points, reverse=False, screenshot=N
     return block("marketing_solution", value)
 
 
-def cta(title, subtitle, secondary="Sign up", secondary_url="/accounts/signup/"):
+def cta(
+    title,
+    subtitle,
+    secondary="Sign up",
+    secondary_url="/accounts/signup/",
+    *,
+    primary="Request demo",
+    primary_url="/about/#contact",
+):
     return block(
         "final_cta",
         {
             "title": title,
             "subtitle": subtitle,
-            "primary_cta_text": "Request demo",
-            "primary_cta_url": "/about/#contact",
+            "primary_cta_text": primary,
+            "primary_cta_url": primary_url,
             "secondary_cta_text": secondary,
             "secondary_cta_url": secondary_url,
         },
@@ -197,57 +210,57 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS("Marketing assets and resources ready"))
 
     def refresh_pages(self, home, img):
-        home.hero_tagline = "From equipment to action"
-        home.hero_title = "Bring physical operations into view."
-        home.hero_subtitle = "Connect field equipment to Novena Hub. Claim a Gateway, apply a device template, and give your team a clear view of what needs attention."
-        home.hero_cta_text, home.hero_cta_url = "Request demo", "/about/#contact"
-        home.hero_secondary_cta_text, home.hero_secondary_cta_url = "Sign up", "/accounts/signup/"
+        home.hero_tagline = "Novena Platform"
+        home.hero_title = "The platform for physical operations"
+        home.hero_subtitle = "See what is happening across sites, equipment, and teams—with the context to act."
+        home.hero_cta_text, home.hero_cta_url = "Sign up", "/accounts/signup/"
+        home.hero_secondary_cta_text, home.hero_secondary_cta_url = "Request demo", "/about/#contact"
         home.hero_image = img.get("operations") or img["factory"]
         home.hero_image_alt = home.hero_image.title
-        home.seo_title = "Bring physical operations into view"
-        home.search_description = "Novena connects field equipment to clear monitoring and alerts through Gateway claim, reusable templates, and Novena Hub."
+        home.seo_title = "Physical operations platform"
+        home.search_description = (
+            "See sites, equipment, signals, and alerts in one clear operational view with Novena Platform."
+        )
         home.body = [
             media(
                 img["factory"],
-                "Built for real operations",
-                "See the site behind the signal.",
-                "Operators need context from the field, not another wall of data. Novena starts with the equipment and people who keep a site running.",
+                "The operating problem",
+                "Start with the work on the ground",
+                "Choose a site and an operational question. Give the team one shared view of the equipment and readings behind it.",
                 reverse=True,
-                points=[
-                    "Start with one operational problem",
-                    "Connect the equipment that matters",
-                    "Review the first readings with the team",
-                ],
-                link=("See solutions", "/solutions/"),
+                link=("Explore solutions", "/solutions/"),
             ),
             journey(),
             media(
                 img.get("gateway-claim") or img["energy"],
                 "Guided onboarding",
-                "Claim the Gateway. Keep the setup legible.",
-                "Assign a Gateway to a site, then use device templates to give incoming readings a name, unit, and purpose.",
+                "Know where each reading comes from",
+                "Gateway ownership, site assignment, and device templates give every signal its name, unit, and context.",
                 kind="product" if img.get("gateway-claim") else "photo",
                 reverse=True,
-                points=[
-                    "Gateway ownership and site assignment",
-                    "Reusable device templates",
-                    "Readable signal freshness",
-                ],
                 link=("Explore the platform", "/product/"),
             ),
-            photo_grid(img),
+            photo_grid(
+                img,
+                title="Start where visibility matters most",
+                intro="Energy, cold chain, manufacturing, or facilities—choose a first use case your team can verify.",
+            ),
             media(
                 img.get("alerts-screen") or img["manufacturing"],
                 "From monitoring to action",
-                "An alert is useful when someone knows what to do next.",
-                "Bring exceptions into the operator's daily view and connect them to the equipment and site behind them.",
+                "Spot changes that need attention",
+                "See the device and site behind an alert, then review the trend and decide what to do next.",
                 kind="product" if img.get("alerts-screen") else "photo",
                 reverse=True,
-                link=("Discuss a pilot", "/about/#contact"),
+                link=("See how it works", "/product/"),
             ),
             cta(
-                "Prove value on one site.",
-                "A supervised pilot can begin with one Gateway, a focused equipment group, and a signal your team can verify.",
+                "Put your first site in view",
+                "Create an account to begin setup. If you need help choosing a first equipment group, request a demo.",
+                secondary="Request demo",
+                secondary_url="/about/#contact",
+                primary="Sign up",
+                primary_url="/accounts/signup/",
             ),
         ]
         home.save_revision().publish()
