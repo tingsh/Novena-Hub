@@ -178,21 +178,21 @@ class Command(BaseCommand):
         parser.add_argument("--apply", action="store_true", help="Publish the update after guarded copy checks pass")
 
     def handle(self, *args, **options):
-        pages = list(NovenaHomePage.objects.live()[:2])
-        if len(pages) != 1:
-            raise CommandError("Expected exactly one live Novena homepage")
-        home = pages[0]
-        raw_blocks = home.body.raw_data
-        if matches_hero(home, updated=True) and matches_body(raw_blocks, updated=True):
-            self.stdout.write("Homepage already has the reviewed copy; no changes needed.")
-            return
-        if not matches_hero(home, updated=False) or not matches_body(raw_blocks, updated=False):
-            raise CommandError("Homepage copy differs from the reviewed baseline. Review editor changes before applying.")
-        if not options["apply"]:
-            self.stdout.write("Homepage matches the reviewed baseline. Re-run with --apply to publish the redesign.")
-            return
-
         with transaction.atomic():
+            pages = list(NovenaHomePage.objects.live().select_for_update()[:2])
+            if len(pages) != 1:
+                raise CommandError("Expected exactly one live Novena homepage")
+            home = pages[0]
+            raw_blocks = home.body.raw_data
+            if matches_hero(home, updated=True) and matches_body(raw_blocks, updated=True):
+                self.stdout.write("Homepage already has the reviewed copy; no changes needed.")
+                return
+            if not matches_hero(home, updated=False) or not matches_body(raw_blocks, updated=False):
+                raise CommandError("Homepage copy differs from the reviewed baseline. Review editor changes before applying.")
+            if not options["apply"]:
+                self.stdout.write("Homepage matches the reviewed baseline. Re-run with --apply to publish the redesign.")
+                return
+
             for field, (_, new_value) in HERO_CHANGES.items():
                 setattr(home, field, new_value)
             home.body = updated_body(raw_blocks)

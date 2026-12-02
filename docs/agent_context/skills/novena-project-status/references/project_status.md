@@ -52,6 +52,8 @@ Detailed observations, fixes, commit references and test order: [2026-10-08 fact
 
 ## Recent Activity Log
 
+- 2026-12-02 (marketing PR review): Reviewed PR #60 before merge. Found and fixed a focused test that still expected the prior period in the bootstrap journey heading. Moved the initial Wagtail command's baseline check inside a row-locking transaction, and updated the marketing rollout guide with the required second content command. The focused homepage tests (3), Ruff, and diff hygiene passed. The local browser remains on the refined homepage; no Droplet update was made.
+
 - 2026-12-02 (homepage section order and headings): Moved “The operating problem” directly below the hero and “How Novena works” after it. Removed terminal periods from the homepage hero and section headings. Added a guarded, repeatable Wagtail content command and updated bootstrap defaults; applied the command only to the local homepage. Browser inspection confirmed the new visual order and headings, and a second command run was a no-op. Ruff, Django check, and diff hygiene passed. Existing images and the Droplet were not changed.
 
 - 2026-12-02 (polished homepage hero preview): Added a 28px top and bottom inset to the desktop dashboard screenshot while retaining the right-edge fade and prominent two-column composition. At 1024px and below, the hero stacks the copy above a complete, centered screenshot to avoid excessive cropping. Local browser checks at 1279px, 900px, and 390px confirmed the intended layout and no horizontal overflow. The image asset and Droplet were not changed.

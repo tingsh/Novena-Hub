@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 
 from apps.content.management.commands.bootstrap_marketing import journey
+from apps.content.management.commands.refine_marketing_homepage import HEADINGS
 from apps.content.management.commands.update_marketing_homepage import (
     BODY_CHANGES,
     HERO_CHANGES,
@@ -49,4 +50,6 @@ class MarketingHomepageUpdateTests(SimpleTestCase):
 
         seeded = journey()["value"]
         for field, (_, new_value) in BODY_CHANGES[1][1].items():
-            self.assertEqual(seeded[field], new_value)
+            if field != "title":
+                self.assertEqual(seeded[field], new_value)
+        self.assertEqual(seeded["title"], HEADINGS[0][2])
