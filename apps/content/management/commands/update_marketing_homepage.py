@@ -188,9 +188,13 @@ class Command(BaseCommand):
                 self.stdout.write("Homepage already has the reviewed copy; no changes needed.")
                 return
             if not matches_hero(home, updated=False) or not matches_body(raw_blocks, updated=False):
-                raise CommandError("Homepage copy differs from the reviewed baseline. Review editor changes before applying.")
+                raise CommandError(
+                    "Homepage copy differs from the reviewed baseline. Review editor changes before applying."
+                )
             if not options["apply"]:
-                self.stdout.write("Homepage matches the reviewed baseline. Re-run with --apply to publish the redesign.")
+                self.stdout.write(
+                    "Homepage matches the reviewed baseline. Re-run with --apply to publish the redesign."
+                )
                 return
 
             for field, (_, new_value) in HERO_CHANGES.items():

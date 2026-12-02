@@ -89,7 +89,12 @@ def journey():
     )
 
 
-def photo_grid(img, *, title="One platform. Four practical starting points.", intro="Choose a use case that makes the first site measurable."):
+def photo_grid(
+    img,
+    *,
+    title="One platform. Four practical starting points.",
+    intro="Choose a use case that makes the first site measurable.",
+):
     cards = [
         ("energy", "01 / Energy", "Understand every peak", "/solutions/#energy"),
         ("cold-chain", "02 / Cold chain", "Protect what must stay cold", "/solutions/#cold-chain"),
@@ -213,7 +218,9 @@ class Command(BaseCommand):
         home.hero_image = img.get("operations") or img["factory"]
         home.hero_image_alt = home.hero_image.title
         home.seo_title = "Physical operations platform"
-        home.search_description = "See sites, equipment, signals, and alerts in one clear operational view with Novena Platform."
+        home.search_description = (
+            "See sites, equipment, signals, and alerts in one clear operational view with Novena Platform."
+        )
         home.body = [
             media(
                 img["factory"],
