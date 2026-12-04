@@ -38,6 +38,7 @@ The Gateway repository's `ARCHITECTURE.md` is the current edge-runtime guide. Hi
 - [Telemetry retention policy](telemetry_retention_policy.md)
 - [Pilot readiness audit](pilot_readiness_audit.md) and [scorecard](pilot_readiness_scorecard.md)
 - [Hardware replay runbook](hardware_replay_runbook_2026-07-09.md)
+- [PM5340 document-backed replay qualification](pm5340_qualification.md) — exact seven-signal Modbus TCP fixture, OEM evidence and next CM4/public-Hub acceptance.
 - [Factory-energy CM4 replay result (2026-10-08)](factory_energy_cm4_replay_2026-10-08.md) — observed end-to-end behavior, fixes and remaining gates.
 - [Round 2 customer-browser and CM4 audit (21–27 Oct 2026)](round2_post_onboarding_platform_audit_2026-10-21.md) — factory, cold-room, facilities/HVAC, field recovery, bugs and unresolved port-502 risk.
 - [Local MQTT Dynamic Security](local_mqtt_dynamic_security.md) — authenticated LAN setup, sudo installation, revocation tests and rollback.

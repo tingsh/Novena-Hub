@@ -77,18 +77,18 @@
     },
     {
       "catalog_key": "schneider-pm5340-modbus-tcp",
-      "catalog_revision": 1,
+      "catalog_revision": 2,
       "name": "Schneider PowerLogic PM5340 (METSEPM5340)",
       "manufacturer": "Schneider Electric",
       "model_number": "METSEPM5340",
       "protocol": "modbus_tcp",
-      "document_revision": "PM51xx_PM53xx PMC Register List v2011/v2021 R01",
-      "source_url": "https://www.se.com/th/en/faqs/FA234017/",
+      "document_revision": "PM51xx_PM53xx PMC Register List v2038/v2066 R01 (PM5340 v2.3.8 column)",
+      "source_url": "https://www.se.com/br/pt/faqs/FA283821/",
       "regional_url": "https://www.se.com/my/en/product/METSEPM5340/pm5340-powermeter-w-ethernet-upto-31st-h-256k-2di-2do-35-alarms-flush-mount/",
-      "firmware": "PM5340 v2.021 register column; confirm installed firmware",
+      "firmware": "PM5340 v2.3.8 register column; confirm installed firmware and any later register-map changes",
       "address_convention": "Schneider one-based register numbers minus one for gateway wire address",
       "word_order": "BIG",
-      "configuration_notes": "Configure meter IP, unit ID and CT/PT ratios; verify phase sequence and import/export direction.",
+      "configuration_notes": "PM5340 Modbus TCP Unit ID is fixed at 255. Configure meter IP, 3P4W Wye wiring and CT/PT ratios; verify phase sequence and import/export direction. Voltage A-N requires phase-to-neutral connection.",
       "register_map": {
         "voltage_l1_n": {
           "address": 3027,

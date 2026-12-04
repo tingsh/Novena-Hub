@@ -42,7 +42,7 @@
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label class="form-control">
                         <span class="label-text text-xs font-bold mb-1">Slave ID</span>
-                        <input class="input input-bordered rounded-lg" type="number" min="1" max="247" name="manual_slave_id" value="{{ active_candidate.slave_id|default:1 }}" {% if active_candidate %}:value="slaveId"{% endif %}>
+                        <input class="input input-bordered rounded-lg" type="number" min="1" max="{% if active_candidate.connection == 'modbus_tcp' %}255{% else %}247{% endif %}" name="manual_slave_id" value="{{ active_candidate.slave_id|default:1 }}" {% if active_candidate %}:value="slaveId"{% endif %}>
                     </label>
                 </div>
 

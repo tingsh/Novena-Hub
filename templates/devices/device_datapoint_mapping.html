@@ -63,7 +63,7 @@ function datapointMapping() {
                 <label class="form-control md:col-span-2"><span class="label-text mb-1 text-xs font-bold">RS485 interface</span><input required name="serial_port" value="{{ connection.serial_port|default:'' }}" class="input input-bordered rounded-lg" placeholder="/dev/ttyUSB0"></label>
                 <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Baud rate</span><input type="number" name="baudrate" value="{{ connection.baudrate|default:9600 }}" class="input input-bordered rounded-lg"></label>
                 {% endif %}
-                <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Slave ID</span><input type="number" min="1" max="247" name="slave_id" value="{{ connection.slave_id|default:1 }}" class="input input-bordered rounded-lg"></label>
+                <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Unit ID</span><input type="number" min="1" max="{% if device.protocol == 'modbus_tcp' %}255{% else %}247{% endif %}" name="slave_id" value="{{ connection.slave_id|default:1 }}" class="input input-bordered rounded-lg"></label>
                 <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Polling interval (seconds)</span><input type="number" min="1" max="3600" step="1" name="polling_interval" value="{{ connection.requested_polling_interval|default:5 }}" class="input input-bordered rounded-lg"></label>
                 <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Timeout (seconds)</span><input type="number" min="1" max="10" step="0.5" name="timeout" value="{{ connection.timeout|default:3 }}" class="input input-bordered rounded-lg"></label>
             </div>

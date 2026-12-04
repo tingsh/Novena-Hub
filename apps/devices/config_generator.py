@@ -102,7 +102,7 @@ def _build_slave_config(device, is_tcp):
     slave = {
         "deviceName": device.name,
         "deviceId": str(device.pk),
-        "unitId": discovery.get("slave_id", connection.get("slave_id", 1)),
+        "unitId": connection.get("slave_id", discovery.get("slave_id", 1)),
         "pollPeriod": math.ceil(effective_polling_seconds * 1000),
         "method": connection.get("method", "socket"),
         "timeout": connection.get("timeout", 35),
@@ -126,8 +126,8 @@ def _build_slave_config(device, is_tcp):
         interface = discovery.get("interface", "")
         if ":" in interface:
             host, port = interface.rsplit(":", 1)
-            slave["host"] = host
-            slave["port"] = int(port) if port.isdigit() else 502
+            slave["host"] = connection.get("host", host)
+            slave["port"] = connection.get("port", int(port) if port.isdigit() else 502)
         else:
             slave["host"] = connection.get("host", interface or "127.0.0.1")
             slave["port"] = connection.get("port", 502)

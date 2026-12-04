@@ -38,7 +38,7 @@
          },
          connectionReady() {
              const unit = Number(this.slaveId);
-             if (!Number.isInteger(unit) || unit < 1 || unit > 247) return false;
+             if (!Number.isInteger(unit) || unit < 1 || unit > (this.connectionType === 'modbus_tcp' ? 255 : 247)) return false;
              if (this.connectionType === 'modbus_tcp') {
                  const networkPort = Number(this.port);
                  return this.host.trim().length > 0 && Number.isInteger(networkPort) && networkPort >= 1 && networkPort <= 65535;
@@ -171,7 +171,7 @@
                     {% endif %}
                     <label class="form-control">
                         <span class="label-text mb-1 text-xs font-bold">Equipment unit ID</span>
-                        <input type="number" min="1" max="247" name="slave_id_{{ candidate.action_ref }}" value="{{ candidate.slave_id|default:1 }}" x-model="slaveId" @input="dirty = true; skipped = false"
+                        <input type="number" min="1" max="{% if candidate.connection == 'modbus_tcp' %}255{% else %}247{% endif %}" name="slave_id_{{ candidate.action_ref }}" value="{{ candidate.slave_id|default:1 }}" x-model="slaveId" @input="dirty = true; skipped = false"
                                class="input input-bordered input-sm w-full rounded-lg">
                     </label>
                 </div>

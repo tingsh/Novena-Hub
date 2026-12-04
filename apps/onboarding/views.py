@@ -83,20 +83,22 @@ def _candidate_connection_from_post(post, candidate, field_key, *, strict=True):
 
     candidate = dict(candidate)
     connection = connection_from_candidate(candidate)
+    protocol = candidate.get("connection") or candidate.get("protocol")
+    maximum_unit_id = 255 if protocol == "modbus_tcp" else 247
+    unit_id_error = f"Equipment unit ID must be between 1 and {maximum_unit_id}"
     raw_slave_id = post.get(f"slave_id_{field_key}", connection.get("slave_id") or 1)
     try:
         slave_id = int(raw_slave_id)
     except (TypeError, ValueError):
         if strict:
-            raise ValueError("Equipment unit ID must be between 1 and 247") from None
+            raise ValueError(unit_id_error) from None
         slave_id = raw_slave_id
-    if isinstance(slave_id, int) and not 1 <= slave_id <= 247:
+    if isinstance(slave_id, int) and not 1 <= slave_id <= maximum_unit_id:
         if strict:
-            raise ValueError("Equipment unit ID must be between 1 and 247")
+            raise ValueError(unit_id_error)
     elif not isinstance(slave_id, int) and strict:
-        raise ValueError("Equipment unit ID must be between 1 and 247")
+        raise ValueError(unit_id_error)
     connection["slave_id"] = slave_id
-    protocol = candidate.get("connection") or candidate.get("protocol")
     if protocol == "modbus_tcp":
         host = post.get(f"host_{field_key}", connection.get("host", "")).strip()
         try:
@@ -1727,7 +1729,12 @@ def step_3_discover(request, team_slug):
             byte_order = request.POST.get("manual_byte_order", "BIG")
             word_order = request.POST.get("manual_word_order", "BIG")
             connection = {
-                "slave_id": _bounded_int(request.POST.get("manual_slave_id", 1), 1, 1, 247),
+                "slave_id": _bounded_int(
+                    request.POST.get("manual_slave_id", 1),
+                    1,
+                    1,
+                    255 if protocol == "modbus_tcp" else 247,
+                ),
                 "timeout": _bounded_float(request.POST.get("manual_timeout", 3), 3, 1, 10),
                 "byteOrder": byte_order if byte_order in {"BIG", "LITTLE"} else "BIG",
                 "wordOrder": word_order if word_order in {"BIG", "LITTLE"} else "BIG",

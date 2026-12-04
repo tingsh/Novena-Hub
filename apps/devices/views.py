@@ -1137,8 +1137,9 @@ def device_datapoint_mapping(request, team_slug, pk):
                     "LITTLE",
                 }:
                     raise ValidationError("Choose a valid byte and word order.")
-                if not 1 <= connection["slave_id"] <= 247:
-                    raise ValidationError("Slave ID must be between 1 and 247.")
+                maximum_unit_id = 255 if device.protocol == "modbus_tcp" else 247
+                if not 1 <= connection["slave_id"] <= maximum_unit_id:
+                    raise ValidationError(f"Unit ID must be between 1 and {maximum_unit_id}.")
                 if not 1 <= connection["timeout"] <= 10:
                     raise ValidationError("Timeout must be between 1 and 10 seconds.")
                 if not 1 <= connection["requested_polling_interval"] <= 3600:
