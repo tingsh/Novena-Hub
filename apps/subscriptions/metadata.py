@@ -287,6 +287,21 @@ def get_active_products_with_metadata() -> Generator[ProductWithMetadata]:
 def get_product_with_metadata(djstripe_product: Product) -> ProductWithMetadata:
     if djstripe_product.id in ACTIVE_PRODUCTS_BY_ID:
         return ProductWithMetadata(product=djstripe_product, metadata=ACTIVE_PRODUCTS_BY_ID[djstripe_product.id])
+    # Custom is sold and provisioned by Novena staff. It has no public price or checkout.
+    if (djstripe_product.metadata or {}).get("novena_plan") == "custom":
+        return ProductWithMetadata(
+            product=djstripe_product,
+            metadata=ProductMetadata(
+                stripe_id=djstripe_product.id,
+                slug="custom",
+                name=_("Custom"),
+                features=[_("Staff-approved per-device telemetry allowance")],
+                gateway_limit=9999,
+                device_limit=9999,
+                retention_days=90,
+                telemetry_interval_seconds=1.0,
+            ),
+        )
     else:
         return ProductWithMetadata(
             product=djstripe_product, metadata=ProductMetadata.from_stripe_product(djstripe_product)

@@ -5,7 +5,7 @@ from django.core.validators import URLValidator
 from django.db import transaction
 from django.utils import timezone
 
-from .datapoint_maps import datapoints_to_register_map, mapping_checksum
+from .datapoint_maps import datapoints_to_register_map, mapping_checksum, selected_datapoints
 from .models import DeviceDatapointMap, DeviceTemplate, TemplateShareSubmission
 
 
@@ -25,10 +25,11 @@ def submit_mapping_for_review(*, device, team, actor, consent, source_document_u
     mapping = DeviceDatapointMap.objects.select_for_update().filter(device=device, team=team).first()
     if not mapping or mapping.status != DeviceDatapointMap.Status.CONFIRMED:
         raise ValidationError("Confirm live readings before sharing this map.")
-    if not mapping.confirmed_checksum or mapping.confirmed_checksum != mapping_checksum(device, mapping.datapoints):
+    selected = selected_datapoints(mapping)
+    if not mapping.confirmed_checksum or mapping.confirmed_checksum != mapping_checksum(device, selected):
         raise ValidationError("The mapping has changed since confirmation. Test and confirm it again.")
     revision = mapping.revisions.filter(confirmed_checksum=mapping.confirmed_checksum).first()
-    if not revision or revision.datapoints != mapping.datapoints:
+    if not revision or revision.datapoints != selected:
         raise ValidationError("A confirmed mapping revision is required before sharing.")
     if TemplateShareSubmission.objects.filter(revision=revision).exists():
         raise ValidationError("This revision has already been submitted to Novena.")
@@ -105,6 +106,8 @@ def publish_reviewed_submission(*, submission, reviewer, evidence_status):
         or submission.register_map_snapshot != datapoints_to_register_map(submission.revision.datapoints)
     ):
         raise ValidationError("The submitted revision no longer matches its review snapshot.")
+    if len(submission.register_map_snapshot or {}) > 5:
+        raise ValidationError("Choose at most five recommended readings before publishing this template.")
     required = {
         "manufacturer": submission.manufacturer,
         "exact model": submission.model_number,

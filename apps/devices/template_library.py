@@ -444,6 +444,10 @@ def publish_private_draft(draft):
     if draft.protocol not in {"modbus_tcp", "modbus_rtu"}:
         raise ValidationError("Choose Modbus TCP or Modbus RTU.")
     points = reusable_signals(draft.signals)
+    if len(points) > 5:
+        raise ValidationError(
+            "Choose up to five recommended readings before publishing. Keep the other readings in the draft."
+        )
     if not draft.pk:
         draft.save()
     previous = draft.last_published_template

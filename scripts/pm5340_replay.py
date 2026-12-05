@@ -26,6 +26,7 @@ FLOAT_REGISTERS = {
     "active_power_total": 3059,
     "frequency": 3109,
     "power_factor_total": 3191,
+    "thd_current_l1": 21299,  # Schneider register 21300, PM5340 v2.3.8 column.
 }
 PRODUCT_ID_REGISTER = 89  # Schneider sheet row 7: register 90, PM5340 product ID 15276.
 
@@ -92,6 +93,7 @@ class PM5340Model:
             "active_power_total": power_kw,
             "frequency": 50.0,
             "power_factor_total": pf,
+            "thd_current_l1": 2.4,
         }
 
     def save(self):

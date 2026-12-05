@@ -100,6 +100,7 @@
                 <p class="text-sm font-semibold">Do these signals and values match your equipment?</p>
                 <p class="mt-1 text-xs text-base-content/60">Check the physical display, units and expected signal names before confirming. You can choose another template or test again.</p>
                 <form method="post" hx-boost="false" class="mt-3 flex flex-wrap gap-2">{% csrf_token %}<input type="hidden" name="item_id" value="{{ item.pk }}">
+                    {% if item.selected_template.identity_spec.source != 'oem_register' %}<label class="flex items-center gap-2 text-xs"><input type="checkbox" name="confirm_nameplate" required class="checkbox checkbox-xs">I checked model {{ item.selected_template.model_number|default:item.selected_template.name }} on the nameplate.</label>{% else %}<span class="text-xs">OEM Product ID: {{ item.validation_result.identity.observed_value|default:'not read' }} (expected {{ item.selected_template.identity_spec.expected_value }})</span>{% endif %}
                     <button type="submit" name="action" value="confirm_setup_item" :disabled="detailsDirty || templateId !== savedTemplateId" class="btn btn-primary btn-sm">Confirm template and readings</button>
                     <a href="#equipment-configuration-{{ item.pk }}" class="btn btn-outline btn-sm">Choose another template</a>
                 </form>
@@ -108,8 +109,8 @@
         </section>
         {% endif %}
         {% include "onboarding/partials/template_signal_preview.html" %}
-        {% if item.device and item.device.template.mapping_strategy == "site_defined" %}
-        <a class="btn btn-outline btn-xs mt-3" href="{% url 'web_team:devices:device_datapoint_mapping' request.team.slug item.device.pk %}">Review signal mapping</a>
+        {% if item.device %}
+        <a class="btn btn-outline btn-xs mt-3" href="{% url 'web_team:devices:device_datapoint_mapping' request.team.slug item.device.pk %}">Configure measurements</a>
         {% endif %}
         {% if item.device and not item.device.last_telemetry_at and item.state != "validating" and item.state != "queued" and item.state != "applied" and item.state != "telemetry_confirmed" %}
         <form method="post" hx-boost="false" id="equipment-configuration-{{ item.pk }}" class="mt-4 border-t border-base-content/10 pt-4">

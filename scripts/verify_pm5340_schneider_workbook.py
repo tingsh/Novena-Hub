@@ -19,6 +19,7 @@ ROWS = {
     "active_power_total": (278, "Active Power Total", 3060, "kW"),
     "frequency": (297, "Frequency", 3110, "Hz"),
     "power_factor_total": (305, "Power Factor Total IEC", 3192, "---"),
+    "thd_current_l1": (2121, "THD Current A", 21300, "%"),
 }
 
 

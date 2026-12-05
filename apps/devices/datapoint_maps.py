@@ -10,6 +10,7 @@ import math
 import re
 
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.db import transaction
 from django.utils import timezone
 
@@ -49,11 +50,22 @@ CSV_COLUMNS = (
     "alert_suggestion",
     "invalid_values",
     "energy_direction",
+    "source_url",
+    "published_register",
 )
 
 
 def device_requires_mapping(device) -> bool:
-    return bool(device.template and device.template.mapping_strategy == "site_defined")
+    return bool(device.template)
+
+
+def selected_datapoints(mapping):
+    keys = set(mapping.selected_keys or [])
+    return [point for point in mapping.datapoints or [] if point.get("key") in keys]
+
+
+def telemetry_count(datapoints):
+    return len({point.get("key") for point in datapoints if point.get("key")})
 
 
 def _integer(value, *, field, minimum, maximum):
@@ -181,6 +193,8 @@ def normalize_datapoints(datapoints) -> list[dict]:
                 "offset": offset,
                 "invalid_values": invalid_values,
                 "energy_direction": energy_direction,
+                "source_url": str(raw.get("source_url") or "").strip()[:500],
+                "published_register": raw.get("published_register") or None,
                 "access": access,
                 "write_function_code": write_function_code,
                 "display_type": display_type,
@@ -221,6 +235,8 @@ def datapoints_to_csv(datapoints) -> str:
                 "alert_suggestion": point.get("alert_suggestion", ""),
                 "invalid_values": ",".join(str(value) for value in point.get("invalid_values", [])),
                 "energy_direction": point.get("energy_direction", "none"),
+                "source_url": point.get("source_url", ""),
+                "published_register": point.get("published_register") or "",
             }
         )
     return output.getvalue()
@@ -275,6 +291,8 @@ def datapoints_from_csv(content: str) -> list[dict]:
                 "alert_suggestion": row.get("alert_suggestion"),
                 "invalid_values": row.get("invalid_values"),
                 "energy_direction": row.get("energy_direction"),
+                "source_url": row.get("source_url"),
+                "published_register": row.get("published_register"),
             }
             try:
                 point = normalize_datapoints([raw])[0]
@@ -335,6 +353,8 @@ def register_map_to_datapoints(register_map) -> list[dict]:
                 "alert_suggestion": config.get("alert_suggestion", ""),
                 "invalid_values": config.get("invalidValues", []),
                 "energy_direction": config.get("energy_direction", "none"),
+                "source_url": config.get("source_url", ""),
+                "published_register": config.get("published_register"),
             }
         )
     return normalize_datapoints(rows) if rows else []
@@ -362,6 +382,8 @@ def datapoints_to_register_map(datapoints) -> dict:
             "safety_max": point.get("safety_max"),
             "alert_suggestion": point.get("alert_suggestion", ""),
             "energy_direction": point.get("energy_direction", "none"),
+            "source_url": point.get("source_url", ""),
+            "published_register": point.get("published_register"),
         }
         if point.get("invalid_values"):
             config["invalidValues"] = point["invalid_values"]
@@ -391,40 +413,46 @@ def datapoints_checksum(datapoints) -> str:
 
 def effective_register_map(device, *, require_confirmed=True) -> dict:
     """Return deployable/display metadata without confusing a PLC starter with its site map."""
-    if not device_requires_mapping(device):
-        if device.template and isinstance(device.template.register_map, dict):
-            return device.template.register_map
-        return {}
     mapping = DeviceDatapointMap.objects.filter(device_id=device.pk).first()
     if mapping is None:
+        # Existing deployed fixed-template equipment retains its assigned catalog revision.
+        if device.template and device.template.mapping_strategy == "fixed":
+            return device.template.register_map or {}
+        return {}
+    if mapping.active_revision_id:
+        return datapoints_to_register_map(mapping.active_revision.datapoints)
+    if mapping.pending_revision_id:
         return {}
     if require_confirmed:
         if mapping.status != DeviceDatapointMap.Status.CONFIRMED:
             return {}
-        if not mapping.confirmed_checksum or mapping.confirmed_checksum != mapping_checksum(device, mapping.datapoints):
+        if not mapping.confirmed_checksum or mapping.confirmed_checksum != mapping_checksum(
+            device, selected_datapoints(mapping)
+        ):
             return {}
-    return datapoints_to_register_map(mapping.datapoints)
+    return datapoints_to_register_map(selected_datapoints(mapping))
 
 
 def datapoints_for_device(device, *, require_confirmed=True) -> list[dict]:
-    if device_requires_mapping(device):
-        mapping = DeviceDatapointMap.objects.filter(device_id=device.pk).first()
-        if mapping is None:
-            return []
+    mapping = DeviceDatapointMap.objects.filter(device_id=device.pk).first()
+    if mapping:
+        if require_confirmed and mapping.active_revision_id:
+            return list(mapping.active_revision.datapoints)
         if require_confirmed and not effective_register_map(device, require_confirmed=True):
             return []
-        return list(mapping.datapoints or [])
+        return selected_datapoints(mapping) if not require_confirmed else list(mapping.datapoints or [])
     return register_map_to_datapoints(device.template.register_map if device.template else {})
 
 
 @transaction.atomic
 def ensure_device_datapoint_map(device) -> DeviceDatapointMap:
-    if not device_requires_mapping(device):
-        raise ValidationError("This equipment uses a fixed Novena template and does not need a site map.")
+    if not device.template:
+        raise ValidationError("Choose an equipment template before mapping readings.")
+    defaults = register_map_to_datapoints(device.template.register_map)
     mapping, _ = DeviceDatapointMap.objects.get_or_create(
         team=device.team,
         device=device,
-        defaults={"datapoints": register_map_to_datapoints(device.template.register_map)},
+        defaults={"datapoints": defaults, "selected_keys": [point["key"] for point in defaults[:5]]},
     )
     return mapping
 
@@ -436,6 +464,7 @@ def reset_device_datapoint_map_for_template(*, device, team) -> DeviceDatapointM
         raise ValidationError("Choose a site-defined map for this team's equipment.")
     mapping = ensure_device_datapoint_map(device)
     mapping.datapoints = register_map_to_datapoints(device.template.register_map)
+    mapping.selected_keys = [point["key"] for point in mapping.datapoints[:5]]
     mapping.status = DeviceDatapointMap.Status.DRAFT
     mapping.last_validation = {}
     mapping.datapoint_health = {}
@@ -446,18 +475,41 @@ def reset_device_datapoint_map_for_template(*, device, team) -> DeviceDatapointM
     mapping.validated_at = None
     mapping.confirmed_by = None
     mapping.confirmed_at = None
+    mapping.pending_revision = None
     mapping.cloned_from = None
     mapping.save()
     return mapping
 
 
 @transaction.atomic
-def save_device_datapoint_map(*, device, team, datapoints) -> DeviceDatapointMap:
+def save_device_datapoint_map(*, device, team, datapoints, selected_keys=None) -> DeviceDatapointMap:
     if device.team_id != team.id:
         raise ValidationError("Equipment does not belong to this team.")
     normalized = normalize_datapoints(datapoints)
+    if device.template.mapping_strategy == "fixed":
+        known = set(device.template.register_map or {}) | set(device.template.optional_register_map or {})
+        for point in normalized:
+            if point["access"] != "read_only":
+                raise ValidationError("OEM measurements in Guided Setup must be read-only.")
+            if point["key"] not in known:
+                if not point.get("source_url") or point.get("published_register") is None:
+                    raise ValidationError(f"Add an OEM document URL and published register for '{point['key']}'.")
+                URLValidator(schemes=["https"])(point["source_url"])
+    from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
+    limit = get_telemetry_limit_for_team(team)
+    all_keys = {point["key"] for point in normalized}
+    if selected_keys is None:
+        selected_keys = [point["key"] for point in normalized] if len(normalized) <= limit else []
+    selected_keys = list(dict.fromkeys(selected_keys))
+    if any(key not in all_keys for key in selected_keys):
+        raise ValidationError("Choose readings from the saved draft.")
+    if len(selected_keys) > limit:
+        raise ValidationError(f"Your current allowance is {limit} readings per device. Request a Custom plan for more.")
     mapping = ensure_device_datapoint_map(device)
     mapping.datapoints = normalized
+    mapping.selected_keys = selected_keys
+    mapping.pending_revision = None
     mapping.status = DeviceDatapointMap.Status.DRAFT
     mapping.last_validation = {}
     mapping.datapoint_health = {}
@@ -470,7 +522,8 @@ def save_device_datapoint_map(*, device, team, datapoints) -> DeviceDatapointMap
     mapping.confirmed_at = None
     mapping.save()
     metadata = dict(device.metadata or {})
-    metadata["guided_setup_validation"] = "pending"
+    if not mapping.active_revision_id:
+        metadata["guided_setup_validation"] = "pending"
     device.metadata = metadata
     device.save(update_fields=["metadata", "updated_at"])
     return mapping
@@ -494,7 +547,8 @@ def record_device_datapoint_validation(*, device, result, validated_by=None) -> 
         signal["validated_at"] = tested_at.isoformat()
         signals.append(signal)
     mapping.last_validation["signals"] = signals
-    mapped_keys = {point.get("key") for point in mapping.datapoints}
+    tested_points = selected_datapoints(mapping)
+    mapped_keys = {point.get("key") for point in tested_points}
     mapping.datapoint_health = {
         signal["key"]: {
             "status": signal.get("status", "failed"),
@@ -510,12 +564,12 @@ def record_device_datapoint_validation(*, device, result, validated_by=None) -> 
     returned_keys = [signal.get("key") for signal in signals]
     successful = (
         bool(signals)
-        and len(signals) == len(mapping.datapoints)
+        and len(signals) == len(tested_points)
         and len(returned_keys) == len(set(returned_keys))
         and set(returned_keys) == mapped_keys
         and all(signal.get("status") in {"success", "warning"} and not signal.get("blocking") for signal in signals)
     )
-    current_checksum = mapping_checksum(device, mapping.datapoints)
+    current_checksum = mapping_checksum(device, tested_points)
     tested_checksum = str(mapping.last_validation.get("mapping_checksum") or "")
     if mapping.last_validation.get("status") == "success" and successful and tested_checksum == current_checksum:
         mapping.status = DeviceDatapointMap.Status.AWAITING_CONFIRMATION
@@ -540,7 +594,30 @@ def confirm_device_datapoint_map(*, device, team, confirmed_by) -> DeviceDatapoi
         raise ValidationError("Equipment does not belong to this team.")
     mapping = ensure_device_datapoint_map(device)
     mapping = DeviceDatapointMap.objects.select_for_update().get(pk=mapping.pk)
-    current_checksum = mapping_checksum(device, mapping.datapoints)
+    from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
+    points = selected_datapoints(mapping)
+    if not points:
+        raise ValidationError("Choose the readings to deploy before testing.")
+    if telemetry_count(points) > get_telemetry_limit_for_team(team):
+        raise ValidationError("The selected readings exceed this team's per-device allowance.")
+    identity_spec = device.template.identity_spec or {
+        "source": "customer_confirmed_model",
+        "model": device.template.model_number,
+    }
+    evidence = device.identity_evidence or {}
+    if identity_spec.get("source") == "oem_register":
+        if (
+            evidence.get("status") != "matched"
+            or evidence.get("observed_value") != identity_spec.get("expected_value")
+            or evidence.get("address") != identity_spec.get("address")
+        ):
+            raise ValidationError(
+                "The OEM Product ID did not match this template. Choose another template or request setup help."
+            )
+    elif evidence.get("source") != "customer_confirmed_model" or evidence.get("model") != device.template.model_number:
+        raise ValidationError("Confirm the documented model against the equipment nameplate first.")
+    current_checksum = mapping_checksum(device, points)
     if mapping.status == DeviceDatapointMap.Status.CONFIRMED and mapping.confirmed_checksum == current_checksum:
         # The mapping page and guided onboarding can both ask the customer to
         # confirm the same tested map. Repeating that confirmation is safe.
@@ -559,17 +636,20 @@ def confirm_device_datapoint_map(*, device, team, confirmed_by) -> DeviceDatapoi
     device.metadata = metadata
     device.save(update_fields=["metadata", "updated_at"])
     latest = mapping.revisions.order_by("-revision_number").first()
-    current_datapoints_checksum = datapoints_checksum(mapping.datapoints)
+    current_datapoints_checksum = datapoints_checksum(points)
     if (
         latest is None
         or latest.datapoints_checksum != current_datapoints_checksum
         or latest.confirmed_checksum != mapping.confirmed_checksum
+        or latest.identity_evidence != (device.identity_evidence or {})
     ):
         DeviceDatapointMapRevision.objects.create(
             team=team,
             mapping=mapping,
             revision_number=(latest.revision_number + 1) if latest else 1,
-            datapoints=mapping.datapoints,
+            datapoints=points,
+            connection_config=device.connection_config or {},
+            identity_evidence=device.identity_evidence or {},
             datapoints_checksum=current_datapoints_checksum,
             confirmed_checksum=mapping.confirmed_checksum,
             validation_result=mapping.last_validation,
@@ -578,6 +658,8 @@ def confirm_device_datapoint_map(*, device, team, confirmed_by) -> DeviceDatapoi
             confirmed_by=mapping.confirmed_by,
             confirmed_at=mapping.confirmed_at,
         )
+    mapping.pending_revision = mapping.revisions.order_by("-revision_number").first()
+    mapping.save(update_fields=["pending_revision", "updated_at"])
     return mapping
 
 

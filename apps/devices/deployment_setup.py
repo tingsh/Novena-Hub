@@ -728,6 +728,11 @@ def start_validation(*, item: DeploymentSetupItem, template, requested_by, conne
         if item.device and device_requires_mapping(item.device)
         else normalized_datapoints(template, team=item.run.team)
     )
+    if item.device and device_requires_mapping(item.device) and not connection_only:
+        from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
+        if len(item.datapoints) > get_telemetry_limit_for_team(item.run.team):
+            raise ValueError("Selected readings exceed this team's per-device allowance.")
     if not item.datapoints and not connection_only:
         raise ValueError("Add at least one signal before running live validation.")
     item.state = DeploymentSetupItem.State.VALIDATING
@@ -745,8 +750,10 @@ def start_validation(*, item: DeploymentSetupItem, template, requested_by, conne
             "protocol": template.protocol,
             "connection": item.connection,
             "connection_only": connection_only,
-            "validation_profile": "site_defined" if item.device and device_requires_mapping(item.device) else "fixed",
+            "validation_profile": "site_defined" if template.mapping_strategy == "site_defined" else "fixed",
             "mapping_checksum": mapping_checksum(item.device, item.datapoints) if item.device else "",
+            "identity_spec": template.identity_spec
+            or {"source": "customer_confirmed_model", "model": template.model_number},
             "datapoints": [
                 {
                     "key": point["key"],
@@ -920,6 +927,19 @@ def sync_setup_run(run: DeploymentSetupRun) -> DeploymentSetupRun:
                     message = result.get("message") or "The Gateway reached the equipment connection endpoint."
                     event_type = "connection_test_succeeded"
                 elif rpc.status == "success" and result.get("status") == "success":
+                    identity = result.get("identity") or {}
+                    if item.device and identity.get("status") == "matched":
+                        item.device.identity_evidence = {
+                            **identity,
+                            "firmware_scope": (
+                                (item.selected_template.identity_spec or {}).get("firmware_scope")
+                                or item.selected_template.firmware_scope
+                            )
+                            if item.selected_template
+                            else "",
+                            "confirmed_at": timezone.now().isoformat(),
+                        }
+                        item.device.save(update_fields=["identity_evidence", "updated_at"])
                     if item.device and device_requires_mapping(item.device):
                         record_device_datapoint_validation(
                             device=item.device,

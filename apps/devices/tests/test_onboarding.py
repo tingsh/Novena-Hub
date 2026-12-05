@@ -1,6 +1,5 @@
 import base64
 import json
-from unittest.mock import patch
 
 from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -86,29 +85,18 @@ class OnboardingConnectionTest(TestCase):
 
         response = self.client.post(url, {"name": "New Test Device", "template_id": self.template.id})
 
-        # Check HTTP response code is 200 OK (replaces legacy 204)
-        self.assertEqual(response.status_code, 200)
-
-        # Check HX-Trigger header exists
-        self.assertEqual(response.headers.get("HX-Trigger"), "infrastructureChanged")
-
-        # Check that success view content is rendered
-        self.assertContains(response, "Equipment added")
-        self.assertContains(response, "New Test Device")
-        self.assertContains(response, "Live Connection Test")
-
-        # Check that first readable register is identified and details shown
-        self.assertContains(response, "voltage")
-        self.assertContains(response, "Technician details: address 3028, function 3")
-
-        # Check that writable active_power is NOT chosen as test_register
-        self.assertNotContains(response, "active_power")
+        self.assertEqual(response.status_code, 204)
 
         # Check device was created in DB
         device = Device.objects.get(name="New Test Device")
         self.assertEqual(device.gateway, self.gateway)
         self.assertEqual(device.site, self.site)
         self.assertEqual(device.port, "1")
+        self.assertEqual(
+            response.headers["HX-Redirect"],
+            reverse("web_team:devices:device_datapoint_mapping", args=[self.team.slug, device.pk]),
+        )
+        self.assertEqual(device.datapoint_map.status, DeviceDatapointMap.Status.DRAFT)
 
     def test_htmx_device_create_no_readable_registers(self):
         # Create a template with ONLY writable registers
@@ -126,21 +114,22 @@ class OnboardingConnectionTest(TestCase):
 
         response = self.client.post(url, {"name": "Write Only Test Device", "template_id": write_only_template.id})
 
-        self.assertEqual(response.status_code, 200)
-        # Renders success page cleanly, saying no readable registers
-        self.assertContains(response, "This equipment profile has no safe test reading")
+        self.assertEqual(response.status_code, 204)
+        device = Device.objects.get(name="Write Only Test Device")
+        self.assertEqual(
+            response.headers["HX-Redirect"],
+            reverse("web_team:devices:device_datapoint_mapping", args=[self.team.slug, device.pk]),
+        )
 
     def test_htmx_device_create_rejects_cross_tenant_gateway_and_site(self):
         _, victim_site, victim_gateway = self._victim_infrastructure()
         url = reverse("web_team:devices:htmx_device_create", args=[self.team.slug])
         url = f"{url}?site_id={victim_site.id}&gateway_id={victim_gateway.id}&port=9"
 
-        with patch("apps.devices.views._push_gateway_config_after_commit") as push_config:
-            response = self.client.post(url, {"name": "Forged Device", "template_id": self.template.id})
+        response = self.client.post(url, {"name": "Forged Device", "template_id": self.template.id})
 
         self.assertEqual(response.status_code, 404)
         self.assertFalse(Device.objects.filter(name="Forged Device").exists())
-        push_config.assert_not_called()
 
     def test_htmx_device_create_resolve_cannot_delete_victim_device(self):
         _, victim_site, victim_gateway = self._victim_infrastructure()
@@ -157,13 +146,11 @@ class OnboardingConnectionTest(TestCase):
         url = reverse("web_team:devices:htmx_device_create", args=[self.team.slug])
         url = f"{url}?site_id={victim_site.id}&gateway_id={victim_gateway.id}&port=9&resolve=true"
 
-        with patch("apps.devices.views._push_gateway_config_after_commit") as push_config:
-            response = self.client.post(url, {"name": "Replacement", "template_id": self.template.id})
+        response = self.client.post(url, {"name": "Replacement", "template_id": self.template.id})
 
         self.assertEqual(response.status_code, 404)
         self.assertTrue(Device.objects.filter(pk=victim_device.pk).exists())
         self.assertFalse(Device.objects.filter(name="Replacement").exists())
-        push_config.assert_not_called()
 
     def test_htmx_device_create_rejects_same_team_gateway_site_mismatch(self):
         other_site = Site.objects.create(team=self.team, name="Other Site")
@@ -189,12 +176,10 @@ class OnboardingConnectionTest(TestCase):
         url = reverse("web_team:devices:htmx_device_create", args=[self.team.slug])
         url = f"{url}?site_id={self.site.id}&gateway_id={self.gateway.id}&port=4"
 
-        with patch("apps.devices.views._push_gateway_config_after_commit") as push_config:
-            response = self.client.post(url, {"name": "Private Attack", "template_id": private_template.id})
+        response = self.client.post(url, {"name": "Private Attack", "template_id": private_template.id})
 
         self.assertEqual(response.status_code, 404)
         self.assertFalse(Device.objects.filter(name="Private Attack").exists())
-        push_config.assert_not_called()
 
     def test_htmx_device_create_enforces_team_device_limit(self):
         for index in range(3):
@@ -209,13 +194,11 @@ class OnboardingConnectionTest(TestCase):
         url = reverse("web_team:devices:htmx_device_create", args=[self.team.slug])
         url = f"{url}?site_id={self.site.id}&gateway_id={self.gateway.id}&port=limit-test"
 
-        with patch("apps.devices.views._push_gateway_config_after_commit") as push_config:
-            response = self.client.post(url, {"name": "Over Limit", "template_id": self.template.id})
+        response = self.client.post(url, {"name": "Over Limit", "template_id": self.template.id})
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "You've reached your device limit")
         self.assertFalse(Device.objects.filter(team=self.team, name="Over Limit").exists())
-        push_config.assert_not_called()
 
     def test_htmx_device_create_resolve_replaces_same_team_device(self):
         old_device = Device.objects.create(
@@ -233,7 +216,7 @@ class OnboardingConnectionTest(TestCase):
 
         response = self.client.post(url, {"name": "New Device", "template_id": self.template.id})
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 204)
         self.assertFalse(Device.objects.filter(pk=old_device.pk).exists())
         self.assertEqual(Device.objects.filter(team=self.team, gateway=self.gateway, port="5").count(), 1)
         self.assertTrue(
@@ -351,8 +334,32 @@ class OnboardingConnectionTest(TestCase):
 
         page = self.client.get(reverse("web_team:devices:device_datapoint_mapping", args=[self.team.slug, device.pk]))
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, "Map Line PLC")
+        self.assertContains(page, "Configure measurements")
         self.assertContains(page, "Validate readings")
+
+    def test_device_create_routes_fixed_template_to_draft_mapping(self):
+        url = reverse("web_team:devices:device_create", args=[self.team.slug])
+        response = self.client.post(
+            url,
+            {
+                "gateway": self.gateway.id,
+                "site": self.site.id,
+                "template": self.template.id,
+                "name": "New fixed meter",
+                "device_type": "power_meter",
+                "protocol": "modbus_tcp",
+                "energy_category": "none",
+                "connection_config": '{"host": "192.168.1.50", "port": 502}',
+            },
+        )
+        device = Device.objects.get(team=self.team, name="New fixed meter")
+        self.assertRedirects(
+            response,
+            reverse("web_team:devices:device_datapoint_mapping", args=[self.team.slug, device.pk]),
+            fetch_redirect_response=False,
+        )
+        self.assertEqual(device.datapoint_map.status, DeviceDatapointMap.Status.DRAFT)
+        self.assertFalse(GatewayConfig.objects.filter(gateway=self.gateway).exists())
 
     def test_device_create_form_rejects_other_team_private_template(self):
         victim_team, _, _ = self._victim_infrastructure()

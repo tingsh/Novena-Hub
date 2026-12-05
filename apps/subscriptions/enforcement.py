@@ -8,6 +8,7 @@ DEFAULT_LIMIT = 3  # For teams with no active subscription
 DEFAULT_GATEWAY_LIMIT = 1
 DEFAULT_LATENCY_LIMIT = 10.0
 DEFAULT_VISIBLE_TELEMETRY_HISTORY_DAYS = 7
+STANDARD_TELEMETRY_LIMIT = 5
 
 
 def get_product_metadata_for_team(team):
@@ -36,6 +37,21 @@ def get_device_limit_for_team(team):
         return product_metadata.device_limit
 
     return DEFAULT_LIMIT
+
+
+def team_has_custom_subscription(team):
+    product = get_product_metadata_for_team(team)
+    return bool(product and product.slug == "custom")
+
+
+def get_telemetry_limit_for_team(team):
+    """No staff approval or inactive Custom subscription always means five."""
+    if not team_has_custom_subscription(team):
+        return STANDARD_TELEMETRY_LIMIT
+    from apps.devices.models import DeviceTelemetryAllowance
+
+    latest = DeviceTelemetryAllowance.objects.filter(team=team).order_by("-approved_at", "-pk").first()
+    return max(STANDARD_TELEMETRY_LIMIT, latest.limit) if latest else STANDARD_TELEMETRY_LIMIT
 
 
 def get_gateway_limit_for_team(team):
@@ -84,7 +100,7 @@ def get_latency_limit_for_team(team):
     return DEFAULT_LATENCY_LIMIT
 
 
-def get_effective_polling_interval_seconds(device):
+def get_effective_polling_interval_seconds(device, *, connection_override=None):
     """Return the slower of equipment capability and subscription policy."""
     template = getattr(device, "template", None)
     template_interval = getattr(template, "default_polling_interval", None) if template else None
@@ -92,7 +108,13 @@ def get_effective_polling_interval_seconds(device):
         template_interval = float(template_interval or 5)
     except (TypeError, ValueError):
         template_interval = 5.0
-    requested_interval = (getattr(device, "connection_config", None) or {}).get("requested_polling_interval")
+    connection = (
+        connection_override if connection_override is not None else (getattr(device, "connection_config", None) or {})
+    )
+    mapping = getattr(device, "datapoint_map", None)
+    if connection_override is None and mapping and mapping.active_revision_id:
+        connection = mapping.active_revision.connection_config or connection
+    requested_interval = connection.get("requested_polling_interval")
     try:
         requested_interval = float(requested_interval or template_interval)
     except (TypeError, ValueError):

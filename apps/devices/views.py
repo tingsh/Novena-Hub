@@ -1008,14 +1008,14 @@ class DeviceCreateView(PermissionRequiredMixin, CreateView):
             return self.form_invalid(form)
         form.instance.team = self.request.team
         response = super().form_valid(form)
-        if self.object.template and self.object.template.mapping_strategy == "site_defined":
+        if self.object.template:
             from .datapoint_maps import ensure_device_datapoint_map
 
             ensure_device_datapoint_map(self.object)
         return response
 
     def get_success_url(self):
-        if self.object.template and self.object.template.mapping_strategy == "site_defined":
+        if self.object.template:
             return reverse_lazy(
                 "web_team:devices:device_datapoint_mapping",
                 args=[self.request.team.slug, self.object.pk],
@@ -1036,13 +1036,16 @@ class DeviceUpdateView(PermissionRequiredMixin, UpdateView):
 @require_permission("manage_devices")
 def device_datapoint_mapping(request, team_slug, pk):
     """Edit, live-test, and explicitly confirm a programmable device's signals."""
+    from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
     from .datapoint_maps import (
         clone_device_datapoint_map,
         confirm_device_datapoint_map,
         datapoints_from_csv,
         datapoints_to_csv,
-        device_requires_mapping,
         ensure_device_datapoint_map,
+        mapping_checksum,
+        register_map_to_datapoints,
         rollback_device_datapoint_map,
         save_device_datapoint_map,
     )
@@ -1059,8 +1062,8 @@ def device_datapoint_mapping(request, team_slug, pk):
         pk=pk,
         team=request.team,
     )
-    if not device.gateway or not device_requires_mapping(device):
-        messages.info(request, "This equipment uses a fixed Novena signal map.")
+    if not device.gateway or not device.template:
+        messages.info(request, "Connect this equipment and choose a template first.")
         return redirect("web_team:devices:device_detail", team_slug=team_slug, pk=device.pk)
 
     mapping = ensure_device_datapoint_map(device)
@@ -1126,6 +1129,7 @@ def device_datapoint_mapping(request, team_slug, pk):
                 )
             elif action == "save":
                 raw_datapoints = json.loads(request.POST.get("datapoints_json", "[]"))
+                selected_keys = json.loads(request.POST.get("selected_keys_json", "[]"))
                 connection = dict(device.connection_config or {})
                 connection["slave_id"] = int(request.POST.get("slave_id", 1))
                 connection["timeout"] = float(request.POST.get("timeout", 3))
@@ -1166,8 +1170,10 @@ def device_datapoint_mapping(request, team_slug, pk):
                         raise ValidationError("Choose a valid parity setting.")
                     device.port = serial_port
                 device.connection_config = connection
+                mapping = save_device_datapoint_map(
+                    device=device, team=request.team, datapoints=raw_datapoints, selected_keys=selected_keys
+                )
                 device.save(update_fields=["connection_config", "port", "updated_at"])
-                mapping = save_device_datapoint_map(device=device, team=request.team, datapoints=raw_datapoints)
                 item.connection = connection
                 item.datapoints = mapping.datapoints
                 item.state = DeploymentSetupItem.State.TEMPLATE_SELECTED
@@ -1198,6 +1204,20 @@ def device_datapoint_mapping(request, team_slug, pk):
                     else "The Gateway is reading and decoding the mapped signals.",
                 )
             elif action == "confirm":
+                identity_spec = device.template.identity_spec or {
+                    "source": "customer_confirmed_model",
+                    "model": device.template.model_number,
+                }
+                if identity_spec.get("source") == "customer_confirmed_model":
+                    if request.POST.get("confirm_nameplate") != "on":
+                        raise ValidationError("Confirm the model against the equipment nameplate.")
+                    device.identity_evidence = {
+                        "source": "customer_confirmed_model",
+                        "model": device.template.model_number,
+                        "firmware_scope": identity_spec.get("firmware_scope") or device.template.firmware_scope,
+                        "confirmed_at": timezone.now().isoformat(),
+                    }
+                    device.save(update_fields=["identity_evidence", "updated_at"])
                 mapping = confirm_device_datapoint_map(
                     device=device,
                     team=request.team,
@@ -1232,6 +1252,37 @@ def device_datapoint_mapping(request, team_slug, pk):
                     evidence={"checksum": mapping.confirmed_checksum, "signal_count": len(mapping.datapoints)},
                 )
                 messages.success(request, "Live readings confirmed. This equipment is ready for deployment.")
+            elif action == "deploy":
+                from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
+                from .config_generator import generate_and_push_config
+                from .datapoint_maps import selected_datapoints
+                from .gateway_config_delivery import gateway_supports_guided_setup
+
+                if mapping.status != DeviceDatapointMap.Status.CONFIRMED or not mapping.confirmed_checksum:
+                    raise ValidationError("Confirm this exact tested map before deployment.")
+                if mapping.confirmed_checksum != mapping_checksum(device, selected_datapoints(mapping)):
+                    raise ValidationError("The map changed after confirmation. Test it again.")
+                if len(selected_datapoints(mapping)) > get_telemetry_limit_for_team(request.team):
+                    raise ValidationError("The selected map exceeds the current allowance.")
+                if not gateway_supports_guided_setup(device.gateway):
+                    raise ValidationError("The Gateway must support secure Guided Setup deployment.")
+                if not generate_and_push_config(device.gateway, setup_run=run):
+                    raise ValidationError("No confirmed Gateway configuration was available.")
+                messages.success(request, "Confirmed measurements were queued for the Gateway.")
+            elif action == "request_custom":
+                from .models import TelemetryUpgradeRequest
+
+                if len(mapping.datapoints) <= 5:
+                    raise ValidationError("Add the proposed extra readings to your draft first.")
+                TelemetryUpgradeRequest.objects.get_or_create(
+                    team=request.team,
+                    device=device,
+                    desired_count=len(mapping.datapoints),
+                    status="requested",
+                    defaults={"requested_by": request.user},
+                )
+                messages.success(request, "Your Custom plan request was saved for Novena staff.")
             elif action == "share_with_novena":
                 from .template_sharing import submit_mapping_for_review
 
@@ -1373,6 +1424,8 @@ def device_datapoint_mapping(request, team_slug, pk):
             if mapping.confirmed_checksum
             else None,
             "connection": device.connection_config or {},
+            "optional_points": register_map_to_datapoints(device.template.optional_register_map or {}),
+            "telemetry_limit": get_telemetry_limit_for_team(request.team),
         },
     )
 
@@ -1409,32 +1462,6 @@ def _discovery_entry_for_port(gateway, port):
         if discovered_key == str(port):
             return discovered
     return None
-
-
-def _first_readable_register(template):
-    if not template.register_map:
-        return None
-    for key, config in template.register_map.items():
-        if isinstance(config, dict) and not config.get("writable"):
-            return {
-                "key": key,
-                "address": config.get("address", 0),
-                "functionCode": config.get("functionCode", 3),
-                "type": config.get("type", "uint16"),
-                "unit": config.get("unit", ""),
-                "objectsCount": config.get("objectsCount", 1),
-            }
-    return None
-
-
-def _push_gateway_config_after_commit(gateway_id, team_id):
-    try:
-        from .config_generator import generate_and_push_config
-
-        gateway = Gateway.objects.get(id=gateway_id, team_id=team_id)
-        generate_and_push_config(gateway)
-    except Exception as e:
-        logger.warning("Config push failed after device creation: %s", e)
 
 
 @require_permission("manage_devices")
@@ -1542,32 +1569,15 @@ def htmx_device_create(request, team_slug):
                 site=device.site,
                 user=request.user,
             )
-            if template.mapping_strategy == "site_defined":
-                from .datapoint_maps import ensure_device_datapoint_map
+            from .datapoint_maps import ensure_device_datapoint_map
 
-                ensure_device_datapoint_map(device)
-            else:
-                transaction.on_commit(lambda: _push_gateway_config_after_commit(gateway.id, request.team.id))
+            ensure_device_datapoint_map(device)
 
-        if template.mapping_strategy == "site_defined":
-            response = HttpResponse(status=204)
-            response["HX-Redirect"] = reverse(
-                "web_team:devices:device_datapoint_mapping",
-                args=[request.team.slug, device.pk],
-            )
-            return response
-
-        test_register = _first_readable_register(template)
-
-        response = render(
-            request,
-            "devices/partials/device_quick_add_success.html",
-            {
-                "device": device,
-                "test_register": test_register,
-            },
+        response = HttpResponse(status=204)
+        response["HX-Redirect"] = reverse(
+            "web_team:devices:device_datapoint_mapping",
+            args=[request.team.slug, device.pk],
         )
-        response["HX-Trigger"] = "infrastructureChanged"
         return response
 
     templates = template_qs.order_by("-is_verified", "-usage_count")[:10]

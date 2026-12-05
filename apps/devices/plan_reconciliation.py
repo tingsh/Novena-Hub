@@ -58,14 +58,33 @@ def reconcile_team_gateway_polling(reconciliation_id):
         reconciliation.last_error = ""
         reconciliation.save(update_fields=["status", "last_error", "updated_at"])
 
+    from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
     from .config_generator import generate_connector_config
+    from .datapoint_maps import effective_register_map
     from .gateway_config_delivery import gateway_supports_guided_setup, queue_gateway_config
+    from .models import Device
 
     queued = 0
     skipped = 0
     unsupported = 0
     unsupported_serials = []
     errors = []
+    allowance = get_telemetry_limit_for_team(reconciliation.team)
+    for device in Device.objects.filter(team=reconciliation.team, gateway__isnull=False).select_related("template"):
+        active_count = len(effective_register_map(device))
+        metadata = dict(device.metadata or {})
+        if active_count > allowance:
+            metadata["telemetry_allowance_review"] = {
+                "active_count": active_count,
+                "current_limit": allowance,
+                "reason": "Subscription allowance is below the last applied map; existing readings continue.",
+            }
+        else:
+            metadata.pop("telemetry_allowance_review", None)
+        if metadata != device.metadata:
+            device.metadata = metadata
+            device.save(update_fields=["metadata", "updated_at"])
     gateways = Gateway.objects.filter(
         team=reconciliation.team,
         lifecycle_status="active",

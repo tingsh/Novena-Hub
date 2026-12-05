@@ -1,6 +1,12 @@
+import json
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.dashboard.services import generate_default_dashboard
 from apps.devices.config_generator import generate_connector_config
@@ -13,20 +19,26 @@ from apps.devices.datapoint_maps import (
     mapping_checksum,
     record_device_datapoint_validation,
     register_map_to_datapoints,
+    reset_device_datapoint_map_for_template,
     rollback_device_datapoint_map,
     save_device_datapoint_map,
 )
+from apps.devices.gateway_config_delivery import acknowledge_gateway_config
 from apps.devices.models import (
     Device,
     DeviceDatapointMap,
     DeviceDatapointMapRevision,
+    DeviceTelemetryAllowance,
     DeviceTemplate,
     Gateway,
+    GatewayConfig,
     Site,
+    TelemetryUpgradeRequest,
     TemplateShareSubmission,
 )
 from apps.devices.services import visible_templates_for_team
 from apps.devices.template_sharing import publish_verified_submission, submit_mapping_for_review
+from apps.subscriptions.enforcement import get_telemetry_limit_for_team
 from apps.teams.models import Membership, Team
 from apps.teams.roles import ROLE_ADMIN
 from apps.users.models import CustomUser
@@ -71,6 +83,11 @@ class DeviceDatapointMappingTest(TestCase):
                 "wordOrder": "BIG",
                 "requested_polling_interval": 5,
             },
+            identity_evidence={
+                "source": "customer_confirmed_model",
+                "model": "S7-1200",
+                "confirmed_at": "2026-12-05T00:00:00Z",
+            },
         )
         self.datapoints = [
             {
@@ -114,13 +131,29 @@ class DeviceDatapointMappingTest(TestCase):
                 ],
             },
         )
-        return confirm_device_datapoint_map(device=self.device, team=self.team, confirmed_by=self.user)
+        mapping = confirm_device_datapoint_map(device=self.device, team=self.team, confirmed_by=self.user)
+        mapping.active_revision = mapping.pending_revision
+        mapping.pending_revision = None
+        mapping.save(update_fields=["active_revision", "pending_revision"])
+        return mapping
 
     def _private_starter(self):
         self.starter.source = "user_created"
         self.starter.created_by_team = self.team
         self.starter.is_verified = False
         self.starter.save(update_fields=["source", "created_by_team", "is_verified"])
+
+    def test_reselecting_template_preserves_running_map_until_new_revision_is_applied(self):
+        mapping = self._save_and_confirm()
+        previous_revision = mapping.active_revision_id
+        self.starter.register_map = {"replacement": {"address": 200, "type": "uint16"}}
+        self.starter.save(update_fields=["register_map"])
+
+        mapping = reset_device_datapoint_map_for_template(device=self.device, team=self.team)
+
+        self.assertEqual(mapping.status, DeviceDatapointMap.Status.DRAFT)
+        self.assertEqual(mapping.active_revision_id, previous_revision)
+        self.assertEqual(set(effective_register_map(self.device)), {"process_temperature"})
 
     def test_customer_map_is_private_and_share_requires_confirmed_readings_and_consent(self):
         self._private_starter()
@@ -509,3 +542,262 @@ class DeviceDatapointMappingTest(TestCase):
         self.assertEqual(second.pk, first.pk)
         self.assertEqual(second.confirmed_checksum, first.confirmed_checksum)
         self.assertEqual(DeviceDatapointMapRevision.objects.filter(mapping=first).count(), 1)
+
+
+class SixSlotOnboardingTest(TestCase):
+    def setUp(self):
+        self.team = Team.objects.create(name="Meter Pilot", slug="meter-pilot")
+        self.user = CustomUser.objects.create(email="meter@example.com", username="meter-user")
+        self.site = Site.objects.create(team=self.team, name="Plant")
+        self.gateway = Gateway.objects.create(team=self.team, site=self.site, name="CM4", serial_number="NF-SIX-001")
+        keys = ("active_power_total", "energy_import", "voltage_l1_n", "current_l1", "frequency")
+        self.template = DeviceTemplate.objects.create(
+            name="Schneider PM5340",
+            manufacturer="Schneider Electric",
+            model_number="METSEPM5340",
+            device_type="power_meter",
+            protocol="modbus_tcp",
+            mapping_strategy="fixed",
+            register_map={
+                key: {
+                    "address": 3000 + index * 2,
+                    "type": "float32",
+                    "objectsCount": 2,
+                    "functionCode": 3,
+                    "unit": "kWh" if key == "energy_import" else "",
+                }
+                for index, key in enumerate(keys)
+            },
+            optional_register_map={
+                "power_factor_total": {
+                    "address": 3191,
+                    "type": "float32",
+                    "objectsCount": 2,
+                    "functionCode": 3,
+                    "unit": "",
+                }
+            },
+            identity_spec={
+                "source": "oem_register",
+                "model": "METSEPM5340",
+                "address": 89,
+                "register_number": 90,
+                "function_code": 3,
+                "expected_value": 15276,
+            },
+        )
+        self.device = Device.objects.create(
+            team=self.team,
+            site=self.site,
+            gateway=self.gateway,
+            template=self.template,
+            name="Main meter",
+            device_type="power_meter",
+            protocol="modbus_tcp",
+            connection_config={"host": "192.168.1.50", "port": 502, "slave_id": 255},
+            metadata={"guided_setup_validation": "pending"},
+        )
+        self.default = register_map_to_datapoints(self.template.register_map)
+        self.optional = register_map_to_datapoints(self.template.optional_register_map)[0]
+        self.keys = [point["key"] for point in self.default]
+
+    def test_post_cannot_select_six_and_custom_request_preserves_draft(self):
+        Membership.objects.create(team=self.team, user=self.user, role=ROLE_ADMIN)
+        self.client.force_login(self.user)
+        url = reverse("web_team:devices:device_datapoint_mapping", args=[self.team.slug, self.device.pk])
+        proposed = self.default + [self.optional]
+        post = {
+            "action": "save",
+            "datapoints_json": json.dumps(proposed),
+            "selected_keys_json": json.dumps(self.keys + [self.optional["key"]]),
+            "host": "192.168.1.50",
+            "port": 502,
+            "slave_id": 255,
+            "timeout": 3,
+            "byte_order": "BIG",
+            "word_order": "BIG",
+            "polling_interval": 5,
+        }
+        self.assertEqual(self.client.post(url, post).status_code, 302)
+        self.assertEqual(len(DeviceDatapointMap.objects.get(device=self.device).datapoints), 5)
+        post["selected_keys_json"] = json.dumps(self.keys)
+        self.assertEqual(self.client.post(url, post).status_code, 302)
+        mapping = DeviceDatapointMap.objects.get(device=self.device)
+        self.assertEqual(len(mapping.datapoints), 6)
+        self.assertEqual(len(mapping.selected_keys), 5)
+        self.assertEqual(self.client.post(url, {"action": "request_custom"}).status_code, 302)
+        self.assertTrue(TelemetryUpgradeRequest.objects.filter(device=self.device, desired_count=6).exists())
+
+    def _live_confirm(self, selected):
+        record_device_datapoint_validation(
+            device=self.device,
+            validated_by=self.user,
+            result={
+                "status": "success",
+                "mapping_checksum": mapping_checksum(self.device, selected),
+                "signals": [{"key": point["key"], "status": "success", "decoded_value": 1.0} for point in selected],
+            },
+        )
+        mapping = confirm_device_datapoint_map(device=self.device, team=self.team, confirmed_by=self.user)
+        mapping.active_revision = mapping.pending_revision
+        mapping.pending_revision = None
+        mapping.save(update_fields=["active_revision", "pending_revision"])
+        return mapping
+
+    def test_pm5340_identity_and_five_reading_replacement(self):
+        save_device_datapoint_map(device=self.device, team=self.team, datapoints=self.default)
+        with self.assertRaisesRegex(ValidationError, "Product ID"):
+            self._live_confirm(self.default)
+        self.device.identity_evidence = {
+            "source": "oem_register",
+            "model": "METSEPM5340",
+            "status": "matched",
+            "address": 89,
+            "observed_value": 1234,
+        }
+        self.device.save(update_fields=["identity_evidence"])
+        with self.assertRaisesRegex(ValidationError, "Product ID"):
+            confirm_device_datapoint_map(device=self.device, team=self.team, confirmed_by=self.user)
+        self.device.identity_evidence["observed_value"] = 15276
+        self.device.save(update_fields=["identity_evidence"])
+        self._live_confirm(self.default)
+        replacement = [point for point in self.default if point["key"] != "energy_import"] + [self.optional]
+        save_device_datapoint_map(device=self.device, team=self.team, datapoints=replacement)
+        self.assertIn("energy_import", effective_register_map(self.device))
+        self._live_confirm(replacement)
+        self.assertIn("power_factor_total", effective_register_map(self.device))
+        self.assertNotIn("energy_import", effective_register_map(self.device))
+
+    def test_confirmed_map_stays_pending_until_signed_gateway_active_ack(self):
+        self.device.identity_evidence = {
+            "source": "oem_register",
+            "model": "METSEPM5340",
+            "status": "matched",
+            "address": 89,
+            "observed_value": 15276,
+        }
+        self.device.save(update_fields=["identity_evidence"])
+        save_device_datapoint_map(device=self.device, team=self.team, datapoints=self.default)
+        record_device_datapoint_validation(
+            device=self.device,
+            result={
+                "status": "success",
+                "mapping_checksum": mapping_checksum(self.device, self.default),
+                "signals": [{"key": point["key"], "status": "success"} for point in self.default],
+            },
+        )
+        mapping = confirm_device_datapoint_map(device=self.device, team=self.team, confirmed_by=self.user)
+        self.assertEqual(effective_register_map(self.device), {})
+        self.assertEqual(generate_connector_config(self.gateway), [])
+        proposed = generate_connector_config(self.gateway, proposed_device_ids={self.device.pk})
+        self.assertEqual(len(proposed[0]["config"]["master"]["slaves"][0]["timeseries"]), 5)
+        config = GatewayConfig.objects.create(
+            team=self.team,
+            gateway=self.gateway,
+            config_json={"connectors": proposed},
+            request_id=uuid.uuid4(),
+            revision=1,
+            checksum="test-checksum",
+            status="accepted",
+            map_revisions={str(self.device.pk): mapping.pending_revision_id},
+        )
+        acknowledge_gateway_config(
+            self.gateway,
+            {
+                "config_update_request_id": str(config.request_id),
+                "config_revision": 1,
+                "config_checksum": config.checksum,
+                "config_idempotency_key": str(config.idempotency_key),
+                "config_update_status": "success",
+            },
+        )
+        mapping.refresh_from_db()
+        self.assertIsNone(mapping.pending_revision_id)
+        self.assertIsNotNone(mapping.active_revision_id)
+        self.assertEqual(len(effective_register_map(self.device)), 5)
+
+    def test_existing_seven_reading_fixed_map_is_preserved_but_new_selection_is_blocked(self):
+        old_template = DeviceTemplate.objects.create(
+            name="Legacy meter revision",
+            model_number="LEGACY-7",
+            device_type="power_meter",
+            protocol="modbus_tcp",
+            mapping_strategy="fixed",
+            register_map={
+                f"signal_{index}": {
+                    "address": 100 + index,
+                    "type": "uint16",
+                    "functionCode": 3,
+                    "objectsCount": 1,
+                    "unit": "",
+                }
+                for index in range(7)
+            },
+            is_current=False,
+        )
+        legacy = Device.objects.create(
+            team=self.team,
+            site=self.site,
+            gateway=self.gateway,
+            template=old_template,
+            name="Previously deployed",
+            device_type="power_meter",
+            protocol="modbus_tcp",
+            connection_config={"host": "192.168.1.60", "port": 502, "slave_id": 1},
+            last_telemetry_at=timezone.now(),
+        )
+        config = generate_connector_config(self.gateway)
+        self.assertEqual(len(config[0]["config"]["master"]["slaves"][0]["timeseries"]), 7)
+        self.assertFalse(visible_templates_for_team(self.team).filter(pk=old_template.pk).exists())
+        legacy.last_telemetry_at = None
+        legacy.save(update_fields=["last_telemetry_at"])
+        with self.assertRaisesRegex(ValidationError, "allowance"):
+            generate_connector_config(self.gateway)
+
+    def test_sixth_reading_stays_draft_until_custom_and_staff_approval(self):
+        self.device.identity_evidence = {
+            "source": "oem_register",
+            "model": "METSEPM5340",
+            "status": "matched",
+            "address": 89,
+            "observed_value": 15276,
+        }
+        self.device.save(update_fields=["identity_evidence"])
+        save_device_datapoint_map(device=self.device, team=self.team, datapoints=self.default)
+        self._live_confirm(self.default)
+        proposed = self.default + [self.optional]
+        mapping = save_device_datapoint_map(
+            device=self.device, team=self.team, datapoints=proposed, selected_keys=self.keys
+        )
+        self.assertEqual(len(mapping.datapoints), 6)
+        self.assertEqual(len(effective_register_map(self.device)), 5)
+        self.assertEqual(
+            len(generate_connector_config(self.gateway)[0]["config"]["master"]["slaves"][0]["timeseries"]), 5
+        )
+        with self.assertRaisesRegex(ValidationError, "allowance"):
+            save_device_datapoint_map(
+                device=self.device,
+                team=self.team,
+                datapoints=proposed,
+                selected_keys=self.keys + [self.optional["key"]],
+            )
+        with patch(
+            "apps.subscriptions.enforcement.get_product_metadata_for_team",
+            return_value=SimpleNamespace(slug="custom", telemetry_interval_seconds=1.0),
+        ):
+            self.assertEqual(get_telemetry_limit_for_team(self.team), 5)
+            DeviceTelemetryAllowance.objects.create(
+                team=self.team, limit=6, approved_by=self.user, reason="Approved pilot"
+            )
+            self.assertEqual(get_telemetry_limit_for_team(self.team), 6)
+            save_device_datapoint_map(
+                device=self.device,
+                team=self.team,
+                datapoints=proposed,
+                selected_keys=self.keys + [self.optional["key"]],
+            )
+            self._live_confirm(proposed)
+            self.assertEqual(len(effective_register_map(self.device)), 6)
+            self.assertEqual(
+                len(generate_connector_config(self.gateway)[0]["config"]["master"]["slaves"][0]["timeseries"]), 6
+            )

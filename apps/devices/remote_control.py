@@ -260,7 +260,7 @@ def _normalize_value(value):
 
 
 def resolve_device_params(device: Device, command_key: str, operation: str, value=None) -> tuple[dict, dict]:
-    from .datapoint_maps import default_register_count, device_requires_mapping, effective_register_map
+    from .datapoint_maps import default_register_count, effective_register_map
 
     register_map = effective_register_map(device)
     register = register_map.get(command_key)
@@ -271,7 +271,7 @@ def resolve_device_params(device: Device, command_key: str, operation: str, valu
         )
 
     is_write = operation == "write_device"
-    if is_write and device_requires_mapping(device):
+    if is_write and device.template.mapping_strategy == "site_defined":
         raise CommandDenied(
             "Customer-defined writable signals require Novena governed control commissioning.",
             code="site_defined_control_not_commissioned",

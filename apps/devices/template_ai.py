@@ -299,6 +299,8 @@ def save_approved_template(draft: dict, team=None) -> DeviceTemplate:
     # Convert Pydantic schemas/dicts if they are still model instances
     register_map = draft.get("register_map")
     if isinstance(register_map, dict):
+        if len(register_map) > 5:
+            raise ValueError("Choose up to five recommended readings before approving this AI draft.")
         # Ensure all nested values are dicts
         serializable_map = {}
         for k, v in register_map.items():

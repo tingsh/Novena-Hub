@@ -52,15 +52,22 @@ def save_confirmed_team_map(
     mapping = DeviceDatapointMap.objects.select_for_update().filter(device=device, team=team).first()
     if not mapping or mapping.status != DeviceDatapointMap.Status.CONFIRMED:
         raise ValidationError("Confirm live readings before saving a team map.")
-    if mapping.confirmed_checksum != mapping_checksum(device, mapping.datapoints):
+    if mapping.confirmed_checksum != mapping_checksum(
+        device,
+        revision_points := [
+            point for point in mapping.datapoints if point.get("key") in set(mapping.selected_keys or [])
+        ],
+    ):
         raise ValidationError("The equipment settings changed. Test and confirm them again.")
     revision = mapping.revisions.filter(confirmed_checksum=mapping.confirmed_checksum).first()
-    if not revision or revision.datapoints != mapping.datapoints:
+    if not revision or revision.datapoints != revision_points:
         raise ValidationError("A confirmed map revision is required.")
     existing = DeviceTemplate.objects.filter(source_mapping_revision=revision).first()
     if existing:
         return existing
     points = reusable_signals(revision.datapoints)
+    if len(points) > 5:
+        raise ValidationError("A reusable standard template can recommend at most five readings.")
     prior = device.template
     previous_snapshot = (
         DeviceTemplate.objects.filter(

@@ -13,7 +13,10 @@ The generated config follows the Novena Gateway connector schema:
 import logging
 import math
 
-from .datapoint_maps import effective_register_map, register_map_to_datapoints
+from django.core.exceptions import ValidationError
+from django.db import transaction
+
+from .datapoint_maps import datapoints_to_register_map, effective_register_map, register_map_to_datapoints
 
 logger = logging.getLogger("novena_hub")
 
@@ -30,7 +33,7 @@ MODBUS_TYPE_MAP = {
 }
 
 
-def generate_connector_config(gateway):
+def generate_connector_config(gateway, *, proposed_device_ids=None):
     """
     Generate the complete Edge connector config from all devices
     registered on this gateway + their templates.
@@ -38,6 +41,7 @@ def generate_connector_config(gateway):
     Returns a list of connector config dicts ready to push to the Edge.
     """
     devices = gateway.devices.select_related("template").all()
+    proposed_device_ids = set(proposed_device_ids or [])
 
     protocol_groups = {}
     for device in devices:
@@ -51,7 +55,7 @@ def generate_connector_config(gateway):
     connectors = []
     for protocol, devices_in_group in protocol_groups.items():
         if protocol in ("modbus_tcp", "modbus_rtu"):
-            connector = _build_modbus_connector(protocol, devices_in_group)
+            connector = _build_modbus_connector(protocol, devices_in_group, proposed_device_ids)
             if connector:
                 connectors.append(connector)
         else:
@@ -60,14 +64,14 @@ def generate_connector_config(gateway):
     return connectors
 
 
-def _build_modbus_connector(protocol, devices):
+def _build_modbus_connector(protocol, devices, proposed_device_ids=None):
     """Build an Edge-compatible Modbus connector config."""
     is_tcp = protocol == "modbus_tcp"
     connector_name = "Modbus TCP Connector" if is_tcp else "Modbus RTU Connector"
 
     slaves = []
     for device in devices:
-        slave = _build_slave_config(device, is_tcp)
+        slave = _build_slave_config(device, is_tcp, use_pending=device.pk in (proposed_device_ids or set()))
         if slave:
             slaves.append(slave)
 
@@ -85,20 +89,69 @@ def _build_modbus_connector(protocol, devices):
     }
 
 
-def _build_slave_config(device, is_tcp):
+def _build_slave_config(device, is_tcp, *, use_pending=False):
     """Build a single Modbus slave config from a Device + DeviceTemplate."""
     template = device.template
-    register_map = effective_register_map(device)
+    mapping = getattr(device, "datapoint_map", None)
+    if use_pending and (not mapping or not mapping.pending_revision_id):
+        raise ValidationError("Deploy the exact confirmed map revision only.")
+    register_map = (
+        datapoints_to_register_map(mapping.pending_revision.datapoints)
+        if use_pending
+        else effective_register_map(device)
+    )
     if not template or not register_map:
         logger.info("Device %s has no confirmed datapoint map, skipping config generation", device.name)
         return None
+    from apps.subscriptions.enforcement import get_telemetry_limit_for_team
+
+    telemetry_count = len(
+        {
+            key
+            for key, value in register_map.items()
+            if isinstance(value, dict) and value.get("poll", not value.get("writable")) and not value.get("attribute")
+        }
+    )
+    allowance = get_telemetry_limit_for_team(device.team) if getattr(device, "team", None) else 5
+    if telemetry_count > allowance:
+        # Preserve only a map already acknowledged as active by this Gateway.
+        from .models import GatewayConfig
+
+        desired_keys = {
+            key
+            for key, value in register_map.items()
+            if isinstance(value, dict) and value.get("poll", not value.get("writable")) and not value.get("attribute")
+        }
+        active_config = (
+            GatewayConfig.objects.filter(gateway=device.gateway, status="active").order_by("-revision").first()
+            if device.gateway_id
+            else None
+        )
+        applied_keys = set()
+        for connector in (active_config.config_json or {}).get("connectors", []) if active_config else []:
+            for slave in ((connector.get("config") or {}).get("master") or {}).get("slaves", []):
+                if str(slave.get("deviceId")) == str(device.pk):
+                    applied_keys = {entry.get("tag") for entry in slave.get("timeseries", [])}
+        grandfathered = bool(
+            not use_pending
+            and (
+                applied_keys == desired_keys
+                or (device.last_telemetry_at and (mapping is None or mapping.grandfathered))
+            )
+        )
+        if not grandfathered:
+            raise ValidationError(f"{device.name} exceeds the current per-device telemetry allowance.")
 
     discovery = device.discovery_meta or {}
     connection = device.connection_config or {}
+    if use_pending:
+        connection = mapping.pending_revision.connection_config or connection
+    elif mapping and mapping.active_revision_id:
+        connection = mapping.active_revision.connection_config or connection
 
     from apps.subscriptions.enforcement import get_effective_polling_interval_seconds
 
-    effective_polling_seconds = get_effective_polling_interval_seconds(device)
+    effective_polling_seconds = get_effective_polling_interval_seconds(device, connection_override=connection)
     slave = {
         "deviceName": device.name,
         "deviceId": str(device.pk),
@@ -267,6 +320,7 @@ def human_config_preview(gateway):
     }
 
 
+@transaction.atomic
 def generate_and_push_config(gateway, *, setup_run=None):
     """
     Generate connector config for a gateway and push it via MQTT.
@@ -277,7 +331,17 @@ def generate_and_push_config(gateway, *, setup_run=None):
 
     ensure_gateway_configurable(gateway)
 
-    connectors = generate_connector_config(gateway)
+    proposed = {}
+    if setup_run:
+        from .models import DeploymentSetupItem
+
+        for item in setup_run.items.filter(
+            state=DeploymentSetupItem.State.VALIDATED, device__isnull=False
+        ).select_related("device"):
+            mapping = getattr(item.device, "datapoint_map", None)
+            if mapping and mapping.pending_revision_id:
+                proposed[item.device_id] = mapping.pending_revision_id
+    connectors = generate_connector_config(gateway, proposed_device_ids=proposed)
 
     if not connectors:
         logger.info("No connectors to push for gateway %s", gateway.serial_number)
@@ -296,6 +360,9 @@ def generate_and_push_config(gateway, *, setup_run=None):
         config_payload,
         setup_run=setup_run,
     )
+    if proposed:
+        config_record.map_revisions = {str(device_id): revision_id for device_id, revision_id in proposed.items()}
+        config_record.save(update_fields=["map_revisions", "updated_at"])
     logger.info(
         "Pushed connector config to %s: %d connectors, request_id=%s",
         gateway.serial_number,

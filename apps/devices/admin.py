@@ -16,6 +16,7 @@ from .models import (
     Device,
     DeviceDatapointMap,
     DeviceDatapointMapRevision,
+    DeviceTelemetryAllowance,
     DeviceTemplate,
     EquipmentTemplateRequest,
     FirmwareRelease,
@@ -26,8 +27,64 @@ from .models import (
     GatewayInventory,
     RpcCommand,
     Site,
+    TelemetryUpgradeRequest,
     TemplateShareSubmission,
 )
+
+
+class DeviceTelemetryAllowanceForm(forms.ModelForm):
+    class Meta:
+        model = DeviceTelemetryAllowance
+        fields = "__all__"
+
+    def clean_limit(self):
+        limit = self.cleaned_data["limit"]
+        if not 6 <= limit <= 20:
+            raise forms.ValidationError("Enter a limit from 6 to 20.")
+        return limit
+
+    def clean(self):
+        cleaned = super().clean()
+        from apps.subscriptions.enforcement import team_has_custom_subscription
+
+        team = cleaned.get("team")
+        if team and not team_has_custom_subscription(team):
+            self.add_error("team", "An active Custom subscription is required.")
+        if len((cleaned.get("reason") or "").strip()) < 10:
+            self.add_error("reason", "Explain the approval in at least 10 characters.")
+        return cleaned
+
+
+@admin.register(DeviceTelemetryAllowance)
+class DeviceTelemetryAllowanceAdmin(admin.ModelAdmin):
+    form = DeviceTelemetryAllowanceForm
+    list_display = ("team", "limit", "approved_by", "approved_at", "reason")
+    readonly_fields = ("approved_by", "approved_at")
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_add_permission(self, request):
+        return bool(request.user.is_superuser)
+
+    def save_model(self, request, obj, form, change):
+        from apps.subscriptions.enforcement import team_has_custom_subscription
+
+        if not request.user.is_superuser or not team_has_custom_subscription(obj.team):
+            raise PermissionDenied("An active Custom subscription and Novena superuser are required.")
+        if not 6 <= obj.limit <= 20:
+            raise ValidationError("Enter a limit from 6 to 20.")
+        obj.approved_by = request.user
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(TelemetryUpgradeRequest)
+class TelemetryUpgradeRequestAdmin(admin.ModelAdmin):
+    list_display = ("team", "device", "desired_count", "status", "requested_by", "requested_at")
+    readonly_fields = ("team", "device", "desired_count", "requested_by", "requested_at")
 
 
 @admin.register(Site)

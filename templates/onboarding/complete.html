@@ -24,6 +24,13 @@
             {% endif %}
         </p>
     </section>
+    {% if active_readings %}
+    <section class="rounded-2xl border border-base-content/10 bg-base-100 p-6 shadow-sm">
+        <h2 class="font-black">Active measurements</h2>
+        <ul class="mt-2 grid gap-2 sm:grid-cols-2">{% for reading in active_readings %}<li class="text-sm">{{ reading.label }}{% if reading.sample %}: {{ reading.sample.value_numeric|default_if_none:reading.sample.value_string }} {{ reading.unit }}{% endif %}</li>{% endfor %}</ul>
+        {% if pending_readings %}<p class="mt-3 text-sm">{{ pending_readings|length }} proposed addition{{ pending_readings|length|pluralize }} remain in the draft and are not polled. Open the device’s Configure measurements page after your Custom plan and staff allowance are active.</p>{% endif %}
+    </section>
+    {% endif %}
 
     <section class="rounded-2xl border border-base-content/10 bg-base-100 p-6 shadow-sm">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

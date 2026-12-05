@@ -356,6 +356,10 @@ class DeviceTemplate(models.Model):
         help_text=_("Whether the template supplies a deployable map or only a device/protocol starter."),
     )
     register_map = models.JSONField(help_text=_("Definition of registers. Keys can have 'writable': true."))
+    optional_register_map = models.JSONField(default=dict, blank=True)
+    identity_spec = models.JSONField(
+        default=dict, blank=True, help_text=_("OEM identity read or nameplate confirmation rule.")
+    )
     discovery_hints = models.JSONField(default=dict, blank=True)
     default_polling_interval = models.IntegerField(default=5)
     category = models.CharField(max_length=20, choices=VERTICAL_CHOICES, default="energy")
@@ -417,6 +421,8 @@ class DeviceTemplate(models.Model):
                 "protocol",
                 "mapping_strategy",
                 "register_map",
+                "optional_register_map",
+                "identity_spec",
                 "category",
                 "source",
                 "source_url",
@@ -528,6 +534,7 @@ class Device(BaseTeamModel):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="offline")
     last_telemetry_at = models.DateTimeField(null=True, blank=True)
     metadata = models.JSONField(default=dict, blank=True)
+    identity_evidence = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return f"{self.name} ({self.site.name})"
@@ -566,6 +573,22 @@ class DeviceDatapointMap(BaseTeamModel):
     status = models.CharField(max_length=24, choices=Status.choices, default=Status.DRAFT)
     schema_version = models.PositiveSmallIntegerField(default=1)
     datapoints = models.JSONField(default=list, blank=True)
+    selected_keys = models.JSONField(default=list, blank=True)
+    active_revision = models.ForeignKey(
+        "DeviceDatapointMapRevision",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="active_for_maps",
+    )
+    pending_revision = models.ForeignKey(
+        "DeviceDatapointMapRevision",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pending_for_maps",
+    )
+    grandfathered = models.BooleanField(default=False)
     last_validation = models.JSONField(default=dict, blank=True)
     datapoint_health = models.JSONField(default=dict, blank=True)
     tested_checksum = models.CharField(max_length=64, blank=True)
@@ -609,6 +632,8 @@ class DeviceDatapointMapRevision(BaseTeamModel):
     mapping = models.ForeignKey(DeviceDatapointMap, on_delete=models.CASCADE, related_name="revisions")
     revision_number = models.PositiveIntegerField()
     datapoints = models.JSONField(default=list)
+    connection_config = models.JSONField(default=dict, blank=True)
+    identity_evidence = models.JSONField(default=dict, blank=True)
     datapoints_checksum = models.CharField(max_length=64)
     confirmed_checksum = models.CharField(max_length=64, blank=True)
     validation_result = models.JSONField(default=dict, blank=True)
@@ -641,6 +666,33 @@ class DeviceDatapointMapRevision(BaseTeamModel):
 
     def __str__(self):
         return f"{self.mapping.device.name} mapping revision {self.revision_number}"
+
+
+class DeviceTelemetryAllowance(BaseTeamModel):
+    """Staff-approved per-device cap; effective only while a Custom Stripe subscription is active."""
+
+    limit = models.PositiveSmallIntegerField(default=6)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    reason = models.TextField()
+    approved_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-approved_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(limit__gte=6, limit__lte=20), name="device_telemetry_allowance_6_to_20"
+            )
+        ]
+
+
+class TelemetryUpgradeRequest(BaseTeamModel):
+    """Authenticated commercial request, without changing a running configuration."""
+
+    device = models.ForeignKey(Device, on_delete=models.CASCADE, related_name="telemetry_upgrade_requests")
+    desired_count = models.PositiveSmallIntegerField()
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    requested_at = models.DateTimeField(default=timezone.now)
+    status = models.CharField(max_length=20, default="requested")
 
 
 class TemplateShareSubmission(BaseTeamModel):
@@ -717,6 +769,7 @@ class GatewayConfig(BaseTeamModel):
         related_name="configurations",
     )
     config_json = models.JSONField()
+    map_revisions = models.JSONField(default=dict, blank=True)
     pushed_at = models.DateTimeField(auto_now_add=True)
     request_id = models.UUIDField(unique=True)
     idempotency_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

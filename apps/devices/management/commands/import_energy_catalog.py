@@ -27,6 +27,8 @@ IMMUTABLE_FIELDS = (
     "protocol",
     "mapping_strategy",
     "register_map",
+    "optional_register_map",
+    "identity_spec",
     "default_polling_interval",
     "category",
     "alert_presets",
@@ -61,7 +63,11 @@ def _validate_manifest(payload):
         signals = item.get("register_map")
         if not isinstance(signals, dict) or not 1 <= len(signals) <= 20:
             raise CommandError(f"Expected 1–20 signals for {identity}")
-        for key, signal in signals.items():
+        if item.get("optional_register_map") and set(signals) & set(item["optional_register_map"]):
+            raise CommandError(f"Recommended and optional readings overlap for {identity}")
+        if item.get("identity_spec", {}).get("source") not in {None, "oem_register", "customer_confirmed_model"}:
+            raise CommandError(f"Unsupported identity source for {identity}")
+        for key, signal in {**signals, **item.get("optional_register_map", {})}.items():
             data_type = signal.get("type")
             address = signal.get("address")
             scale = signal.get("scale")
@@ -84,6 +90,14 @@ def _validate_manifest(payload):
             invalid_values = signal.get("invalidValues", [])
             if not isinstance(invalid_values, list) or any(not isinstance(value, int) for value in invalid_values):
                 raise CommandError(f"Invalid sentinel list for {identity}/{key}")
+    latest_by_key = {}
+    for item in templates:
+        key = item["catalog_key"]
+        if key not in latest_by_key or item["catalog_revision"] > latest_by_key[key]["catalog_revision"]:
+            latest_by_key[key] = item
+    for item in latest_by_key.values():
+        if len(item["register_map"]) > 5:
+            raise CommandError(f"Current template {item['catalog_key']} recommends more than five readings")
     return templates
 
 
@@ -96,6 +110,8 @@ def _template_values(item):
         "protocol": item["protocol"],
         "mapping_strategy": "fixed",
         "register_map": item["register_map"],
+        "optional_register_map": item.get("optional_register_map", {}),
+        "identity_spec": item.get("identity_spec", {}),
         "default_polling_interval": 30,
         "category": "energy",
         "alert_presets": [],

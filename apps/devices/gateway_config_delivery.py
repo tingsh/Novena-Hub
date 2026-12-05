@@ -329,6 +329,20 @@ def acknowledge_gateway_config(gateway, attrs: dict) -> GatewayConfig:
             outbox.lease_expires_at = None
             outbox.save()
     config_record.save()
+    if incoming == "active" and config_record.map_revisions:
+        from .models import DeviceDatapointMap
+
+        for device_id, revision_id in config_record.map_revisions.items():
+            mapping = (
+                DeviceDatapointMap.objects.select_for_update()
+                .filter(device_id=device_id, team=gateway.team, pending_revision_id=revision_id)
+                .first()
+            )
+            if mapping:
+                mapping.active_revision_id = revision_id
+                mapping.pending_revision = None
+                mapping.grandfathered = False
+                mapping.save(update_fields=["active_revision", "pending_revision", "grandfathered", "updated_at"])
     return config_record
 
 

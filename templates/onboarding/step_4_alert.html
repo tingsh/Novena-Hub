@@ -64,6 +64,16 @@
                 </div>
                 {% endif %}
 
+                {% if active_readings %}
+                <section class="rounded-xl border border-base-content/10 p-4">
+                    <h2 class="font-bold">Active measurements and first fresh samples</h2>
+                    <div class="mt-2 overflow-x-auto"><table class="table table-xs"><thead><tr><th>Reading</th><th>Latest fresh sample</th><th>Time</th></tr></thead><tbody>
+                    {% for reading in active_readings %}<tr><td>{{ reading.label }}</td><td>{% if reading.sample %}{{ reading.sample.value_numeric|default_if_none:reading.sample.value_string }} {{ reading.unit }}{% else %}Waiting for first sample{% endif %}</td><td>{{ reading.sample.timestamp|default:"—" }}</td></tr>{% endfor %}
+                    </tbody></table></div>
+                    {% if pending_readings %}<p class="mt-2 text-xs">{{ pending_readings|length }} proposed reading{{ pending_readings|length|pluralize }} await a Custom plan or later confirmation; they are not polled.</p>{% endif %}
+                </section>
+                {% endif %}
+
                 <details class="rounded-2xl border border-base-content/10 bg-base-200/30 p-5">
                     <summary class="cursor-pointer font-semibold text-base-content/70">Technical details</summary>
                     <p class="mt-4 text-sm text-base-content/60">Gateway settings: {{ commissioning.latest_config.get_status_display|default:"Not queued" }}</p>

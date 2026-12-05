@@ -2,32 +2,38 @@
 {% load i18n %}
 {% block app %}
 {{ mapping.datapoints|json_script:"initial-datapoints" }}
+{{ mapping.selected_keys|json_script:"selected-keys" }}
+{{ optional_points|json_script:"optional-points" }}
 {% if setup_item.state == "validating" %}<script>window.setTimeout(() => window.location.reload(), 3000);</script>{% endif %}
 <script>
 function datapointMapping() {
     const initial = JSON.parse(document.getElementById('initial-datapoints').textContent || '[]')
         .map(row => ({ ...row, read_function_code: String(row.read_function_code ?? 3) }));
+    const optional = JSON.parse(document.getElementById('optional-points').textContent || '[]');
     const blank = () => ({
         key: '', label: '', address: 0, read_function_code: '3', data_type: 'uint16',
         objects_count: 1, unit: '', multiplier: 1, offset: 0, access: 'read_only',
         write_function_code: null, display_type: 'value', normal_min: null, normal_max: null,
         safety_min: null, safety_max: null, alert_suggestion: '',
-        invalid_values: [], energy_direction: 'none'
+        invalid_values: [], energy_direction: 'none', source_url: '', published_register: null
     });
     return {
         rows: initial.length ? initial : [blank()],
+        selected: JSON.parse(document.getElementById('selected-keys').textContent || '[]'),
+        optional,
         addRow() { if (this.rows.length < 20) this.rows.push(blank()); },
-        removeRow(index) { if (this.rows.length > 1) this.rows.splice(index, 1); }
+        addOptional(key) { const row = this.optional.find(item => item.key === key); if (row && !this.rows.some(item => item.key === key)) this.rows.push({...row}); },
+        removeRow(index) { if (this.rows.length > 1) { this.selected = this.selected.filter(key => key !== this.rows[index].key); this.rows.splice(index, 1); } }
     };
 }
 </script>
 <div class="mx-auto max-w-7xl space-y-6 px-4 py-10 sm:px-6 lg:px-8" x-data="datapointMapping()">
     <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-            <p class="text-xs font-black uppercase tracking-widest text-indigo-600">Signals and datapoints</p>
-            <h1 class="mt-1 text-3xl font-black">Map {{ device.name }}</h1>
+            <p class="text-xs font-black uppercase tracking-widest text-indigo-600">Configure measurements</p>
+            <h1 class="mt-1 text-3xl font-black">{{ device.name }}</h1>
             <p class="mt-2 max-w-3xl text-sm text-base-content/60">
-                {{ device.template.name }} identifies the equipment and protocol. You define what each address means at this site, then confirm the decoded live readings before deployment.
+                {{ device.template.name }} · {{ device.template.get_evidence_status_display }}. Identity + up to 5 readings on a Standard plan. Check the exact model and choose readings before live testing.
             </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -35,6 +41,15 @@ function datapointMapping() {
             <span class="badge {% if mapping.status == 'confirmed' %}badge-success{% elif mapping.status == 'needs_attention' %}badge-warning{% else %}badge-ghost{% endif %}">{{ mapping.get_status_display }}</span>
         </div>
     </div>
+    <section class="rounded-xl border border-base-content/10 bg-base-100 p-4">
+        <h2 class="font-black">Device identity</h2>
+        <p class="text-sm">Equipment name: <strong>{{ device.name }}</strong> · Documented model: <strong>{{ device.template.model_number|default:device.template.name }}</strong></p>
+        {% if device.template.identity_spec.source == 'oem_register' %}
+        <p class="mt-1 text-xs">The Gateway will read OEM Product ID register {{ device.template.identity_spec.register_number }} (Gateway address {{ device.template.identity_spec.address }}) and require {{ device.template.identity_spec.expected_value }} during the live test.</p>
+        {% else %}<p class="mt-1 text-xs">Confirm the documented model against the physical nameplate after the live test. This is customer confirmed evidence.</p>{% endif %}
+        {% if device.identity_evidence.status == 'matched' %}<p class="mt-1 text-sm text-success">Device read matched: {{ device.identity_evidence.observed_value }}</p>{% endif %}
+    </section>
+
 
     <section class="rounded-xl border border-base-content/10 bg-base-100 p-4 shadow-sm">
         <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -55,6 +70,7 @@ function datapointMapping() {
             {% csrf_token %}
             <input type="hidden" name="action" value="save">
             <input type="hidden" name="datapoints_json" :value="JSON.stringify(rows)">
+            <input type="hidden" name="selected_keys_json" :value="JSON.stringify(selected)">
             <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
                 {% if device.protocol == "modbus_tcp" %}
                 <label class="form-control md:col-span-2"><span class="label-text mb-1 text-xs font-bold">Equipment IP address</span><input required name="host" value="{{ connection.host|default:'' }}" class="input input-bordered rounded-lg" placeholder="192.168.1.50"></label>
@@ -82,11 +98,16 @@ function datapointMapping() {
             <div class="border-t border-base-content/10 pt-6">
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div><h2 class="text-xl font-black">2. Signal mapping</h2><p class="mt-1 text-sm text-base-content/55">Use names operators understand. Open Advanced on a row for scaling, limits, and future write intent.</p></div>
-                    <div class="text-right"><button type="button" class="btn btn-outline btn-sm" @click="addRow()" :disabled="rows.length >= 20"><i class="fa fa-plus mr-2"></i>Add signal</button><p class="mt-1 text-xs text-base-content/45" x-text="`${rows.length} of 20 signals`"></p></div>
+                    <div class="text-right"><button type="button" class="btn btn-outline btn-sm" @click="addRow()" :disabled="rows.length >= 20"><i class="fa fa-plus mr-2"></i>Add OEM reading</button><p class="mt-1 text-xs text-base-content/45" x-text="`${selected.length} selected · ${rows.length} in draft`"></p></div>
                 </div>
+                {% if optional_points %}<label class="form-control mt-4 max-w-lg"><span class="label-text text-xs font-bold">Other documented readings for this model</span><select class="select select-bordered select-sm" @change="addOptional($event.target.value); $event.target.value = ''"><option value="">Choose a reading to add to the draft</option>{% for point in optional_points %}<option value="{{ point.key }}">{{ point.label }} · register {{ point.published_register|default:'see OEM' }} · {{ point.unit }}</option>{% endfor %}</select></label>{% endif %}
+                <p class="mt-2 text-sm" x-show="rows.length > {{ telemetry_limit }}">Standard plans include up to five readings per device. Choose the readings to deploy now and request a Custom plan for the full draft.</p>
                 <div class="mt-5 space-y-3">
                     <template x-for="(row, index) in rows" :key="index">
                         <div class="rounded-xl border border-base-content/10 p-4">
+                            <label class="mb-2 flex items-center gap-2 text-sm font-bold"><input type="checkbox" class="checkbox checkbox-sm" :value="row.key" x-model="selected" :disabled="!selected.includes(row.key) && selected.length >= {{ telemetry_limit }}"><span>Include in live test and deployment</span></label>
+                            <p class="mb-2 text-xs text-base-content/55" x-text="`OEM register: ${row.published_register ?? 'enter below'} · Gateway address: ${row.address} · ${row.data_type} · ${row.unit || 'unitless'}`"></p>
+                            <p class="mb-2 text-xs"><a :href="row.source_url || '{{ device.template.source_url }}'" target="_blank" rel="noopener">OEM source</a></p>
                             <div class="grid grid-cols-1 gap-3 lg:grid-cols-[1.2fr_1.4fr_.8fr_1fr_1fr_auto] lg:items-end">
                                 <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Signal key</span><input required x-model="row.key" class="input input-bordered input-sm" placeholder="process_temperature"></label>
                                 <label class="form-control"><span class="label-text mb-1 text-xs font-bold">Signal name</span><input required x-model="row.label" class="input input-bordered input-sm" placeholder="Process Temperature"></label>
@@ -112,6 +133,8 @@ function datapointMapping() {
                                     <label class="form-control"><span class="label-text text-xs">Safety minimum</span><input type="number" step="any" x-model.number="row.safety_min" class="input input-bordered input-sm"></label>
                                     <label class="form-control"><span class="label-text text-xs">Safety maximum</span><input type="number" step="any" x-model.number="row.safety_max" class="input input-bordered input-sm"></label>
                                     <label class="form-control md:col-span-2"><span class="label-text text-xs">Alert suggestion</span><input x-model="row.alert_suggestion" class="input input-bordered input-sm" placeholder="Warn above 80 °C"></label>
+                                    <label class="form-control md:col-span-2"><span class="label-text text-xs">OEM document URL</span><input type="url" x-model="row.source_url" class="input input-bordered input-sm" placeholder="https://manufacturer.example/registers"></label>
+                                    <label class="form-control"><span class="label-text text-xs">Published register</span><input x-model="row.published_register" class="input input-bordered input-sm"></label>
                                 </div>
                                 <p class="mt-3 text-xs text-base-content/45">Writable intent is recorded, but controls remain blocked until Novena’s governed safety commissioning is complete.</p>
                             </details>
@@ -121,6 +144,11 @@ function datapointMapping() {
             </div>
             <button class="btn btn-primary" type="submit">Save connection and signals</button>
         </form>
+        {% if mapping.datapoints|length > telemetry_limit %}
+        <form method="post" class="mt-4 rounded-lg border border-warning/30 p-4">{% csrf_token %}<input type="hidden" name="action" value="request_custom">
+            <p class="text-sm">{{ mapping.datapoints|length }} readings are saved in this draft. Only {{ mapping.selected_keys|length }} are selected for the current live test and deployment.</p>
+            <button class="btn btn-outline btn-sm mt-2" type="submit">Request Custom plan</button>
+        </form>{% endif %}
     </section>
 
     <section class="rounded-2xl border border-base-content/10 bg-base-100 p-6 shadow-sm">
@@ -132,6 +160,8 @@ function datapointMapping() {
             </div>
         </div>
         {% if mapping.last_validation.message %}<p class="mt-4 rounded-lg bg-base-200/50 p-3 text-sm">{{ mapping.last_validation.message }}</p>{% endif %}
+        {% if mapping.last_validation.identity.status == 'mismatch' %}<p class="mt-3 text-error">Product ID mismatch: expected {{ mapping.last_validation.identity.expected_value }}, read {{ mapping.last_validation.identity.observed_value }}. Choose another template or request setup help.</p>{% endif %}
+        {% if mapping.last_validation.identity.status == 'failed' %}<p class="mt-3 text-error">Product ID could not be read: {{ mapping.last_validation.identity.error_message }}</p>{% endif %}
         {% if setup_item.validation_result.message and not mapping.last_validation.message %}<p class="mt-4 rounded-lg bg-base-200/50 p-3 text-sm">{{ setup_item.validation_result.message }}</p>{% endif %}
         {% if mapping.validated_at or mapping.confirmed_at %}
         <div class="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-xs text-base-content/60">
@@ -148,6 +178,7 @@ function datapointMapping() {
         <form method="post" class="mt-5 rounded-xl border border-success/30 bg-success/5 p-4">
             {% csrf_token %}<input type="hidden" name="action" value="confirm">
             <p class="font-bold">Do these decoded readings match the equipment and process?</p><p class="mt-1 text-sm text-base-content/55">Confirmation locks the tested connection and signal definitions for deployment.</p>
+            {% if device.template.identity_spec.source != 'oem_register' %}<label class="mt-3 flex items-center gap-2 text-sm"><input required type="checkbox" name="confirm_nameplate" class="checkbox checkbox-sm">I checked model {{ device.template.model_number|default:device.template.name }} on the equipment nameplate.</label>{% endif %}
             <button class="btn btn-success btn-sm mt-4" type="submit">Confirm readings are correct</button>
         </form>
         {% endif %}
@@ -206,6 +237,13 @@ function datapointMapping() {
     <section class="rounded-2xl border border-base-content/10 bg-base-100 p-6 shadow-sm"><h2 class="text-lg font-black">Clone a confirmed mapping</h2><p class="mt-1 text-sm text-base-content/55">The copied mapping returns to Draft and must be validated on this equipment.</p><form method="post" class="mt-4 flex flex-col gap-3 sm:flex-row">{% csrf_token %}<input type="hidden" name="action" value="clone"><select required name="source_device" class="select select-bordered grow"><option value="">Choose equipment</option>{% for source in clone_sources %}<option value="{{ source.pk }}">{{ source.name }} · {{ source.site.name }}</option>{% endfor %}</select><button class="btn btn-outline" type="submit">Clone mapping</button></form></section>
     {% endif %}
 
+    {% if mapping.status == 'confirmed' %}
+    <section class="rounded-xl border border-success/30 bg-success/5 p-4">
+        <h2 class="font-black">Deploy confirmed revision</h2>
+        <p class="text-sm">The Gateway will poll only the {{ mapping.selected_keys|length }} confirmed readings. Draft additions remain excluded.</p>
+        <form method="post" class="mt-2">{% csrf_token %}<input type="hidden" name="action" value="deploy"><button class="btn btn-success btn-sm" type="submit">Deploy to Gateway</button></form>
+    </section>
+    {% endif %}
     <div class="flex items-center justify-between"><a href="{% url 'web_team:onboarding:step_3_discover' request.team.slug %}" class="btn btn-ghost btn-sm"><i class="fa fa-chevron-left mr-2"></i>Back to equipment setup</a>{% if mapping.status == 'confirmed' %}<span class="text-sm font-bold text-success"><i class="fa fa-circle-check mr-2"></i>Ready to deploy</span>{% endif %}</div>
 </div>
 {% endblock %}

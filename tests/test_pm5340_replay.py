@@ -19,6 +19,7 @@ OEM_REGISTER_NUMBERS = {
     "active_power_total": 3060,
     "frequency": 3110,
     "power_factor_total": 3192,
+    "thd_current_l1": 21300,
 }
 
 
@@ -60,6 +61,7 @@ class PM5340ReplayTest(unittest.IsolatedAsyncioTestCase):
             "active_power_total": 0.9936,
             "frequency": 50.0,
             "power_factor_total": 0.96,
+            "thd_current_l1": 2.4,
         }
         for name, address in FLOAT_REGISTERS.items():
             with self.subTest(name=name):
@@ -73,10 +75,14 @@ class PM5340ReplayTest(unittest.IsolatedAsyncioTestCase):
         catalog = json.loads(
             (Path(__file__).resolve().parents[1] / "apps/devices/catalog/energy_v1.json").read_text(encoding="utf-8")
         )
-        pm5340 = next(item for item in catalog["templates"] if item["catalog_key"] == "schneider-pm5340-modbus-tcp")
+        pm5340 = next(
+            item
+            for item in catalog["templates"]
+            if item["catalog_key"] == "schneider-pm5340-modbus-tcp" and item["catalog_revision"] == 3
+        )
         for name, register in OEM_REGISTER_NUMBERS.items():
             with self.subTest(name=name):
-                mapping = pm5340["register_map"][name]
+                mapping = (pm5340["register_map"] | pm5340["optional_register_map"])[name]
                 self.assertEqual(mapping["address"], register - 1)
                 self.assertEqual(mapping["functionCode"], 3)
                 self.assertEqual(mapping["objectsCount"], 2)

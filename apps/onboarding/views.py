@@ -866,6 +866,11 @@ def equipment_template_preview(request, team_slug):
             "model": template.model_number,
             "protocol": template.get_protocol_display(),
             "mapping_strategy": template.mapping_strategy,
+            "evidence_status": template.get_evidence_status_display(),
+            "identity": template.identity_spec
+            or {"source": "customer_confirmed_model", "model": template.model_number},
+            "allowance_summary": "Identity + up to 5 readings",
+            "optional_count": len(template.optional_register_map or {}),
             "team_private": bool(template.created_by_team_id),
             "firmware_scope": template.firmware_scope,
             "program_scope": template.program_scope,
@@ -884,6 +889,34 @@ def _live_value_display(value):
     if isinstance(value, float) and math.isfinite(value):
         return f"{value:.2f}".rstrip("0").rstrip(".")
     return value
+
+
+def _onboarding_reading_summary(device, *, applied_at=None):
+    """Show only applied readings and fresh samples; preserve proposed extras separately."""
+    from apps.devices.datapoint_maps import effective_register_map
+
+    if not device:
+        return [], []
+    active_map = effective_register_map(device)
+    mapping = getattr(device, "datapoint_map", None)
+    active = []
+    for key, definition in active_map.items():
+        if not isinstance(definition, dict) or not definition.get("poll", not definition.get("writable")):
+            continue
+        samples = device.telemetry.filter(key=key)
+        if applied_at:
+            samples = samples.filter(timestamp__gte=applied_at)
+        sample = samples.order_by("-timestamp").first()
+        active.append(
+            {
+                "key": key,
+                "label": definition.get("label") or key.replace("_", " ").title(),
+                "unit": definition.get("unit", ""),
+                "sample": sample,
+            }
+        )
+    pending = [point for point in (mapping.datapoints or []) if point.get("key") not in active_map] if mapping else []
+    return active, pending
 
 
 def _attach_equipment_readings(commissioning):
@@ -966,14 +999,12 @@ def step_3_discover(request, team_slug):
         )
     from apps.devices.config_generator import (
         generate_and_push_config,
-        normalized_datapoints,
     )
     from apps.devices.deployment_setup import (
         append_setup_event,
         create_or_update_candidate_item,
         discovery_scan_state,
         get_or_create_setup_run,
-        start_validation,
         sync_setup_run,
     )
     from apps.devices.gateway_config_delivery import gateway_supports_guided_setup
@@ -1009,7 +1040,22 @@ def step_3_discover(request, team_slug):
             ):
                 messages.error(request, "Complete a successful live test before confirming this template.")
                 return redirect("web_team:onboarding:step_3_discover", team_slug=team_slug)
-            if item.selected_template.mapping_strategy == "site_defined":
+            identity_spec = item.selected_template.identity_spec or {
+                "source": "customer_confirmed_model",
+                "model": item.selected_template.model_number,
+            }
+            if identity_spec.get("source") == "customer_confirmed_model":
+                if request.POST.get("confirm_nameplate") != "on":
+                    messages.error(request, "Confirm the model on the equipment nameplate before continuing.")
+                    return redirect("web_team:onboarding:step_3_discover", team_slug=team_slug)
+                item.device.identity_evidence = {
+                    "source": "customer_confirmed_model",
+                    "model": item.selected_template.model_number,
+                    "firmware_scope": identity_spec.get("firmware_scope") or item.selected_template.firmware_scope,
+                    "confirmed_at": timezone.now().isoformat(),
+                }
+                item.device.save(update_fields=["identity_evidence", "updated_at"])
+            if item.selected_template:
                 from apps.devices.datapoint_maps import confirm_device_datapoint_map
 
                 try:
@@ -1197,13 +1243,19 @@ def step_3_discover(request, team_slug):
                         "previous_device_id": previous_device_id,
                     },
                 )
-            if action == "retry_setup_item":
-                try:
-                    start_validation(item=item, template=template, requested_by=request.user)
-                except ValueError as exc:
-                    messages.error(request, str(exc))
+            if template:
+                from apps.devices.datapoint_maps import (
+                    ensure_device_datapoint_map,
+                    reset_device_datapoint_map_for_template,
+                )
+
+                if previous_template_id != template.pk:
+                    reset_device_datapoint_map_for_template(device=provisional_device, team=request.team)
                 else:
-                    messages.info(request, "Checking live readings again. Results will appear here automatically.")
+                    ensure_device_datapoint_map(provisional_device)
+                return redirect(
+                    "web_team:devices:device_datapoint_mapping", team_slug=team_slug, pk=provisional_device.pk
+                )
             else:
                 messages.success(
                     request,
@@ -1623,7 +1675,7 @@ def step_3_discover(request, team_slug):
                             status=EquipmentTemplateRequest.Status.READY_TO_TEST,
                             setup_item__isnull=True,
                         ).update(setup_item=item)
-                    if template.mapping_strategy == "site_defined":
+                    if template:
                         from apps.devices.datapoint_maps import (
                             ensure_device_datapoint_map,
                             reset_device_datapoint_map_for_template,
@@ -1638,38 +1690,12 @@ def step_3_discover(request, team_slug):
                         item.state = DeploymentSetupItem.State.TEMPLATE_SELECTED
                         item.save(update_fields=["selected_template", "datapoints", "state", "updated_at"])
                         request.session["onboarding_device_id"] = device.pk
-                        messages.info(
-                            request,
-                            "This programmable device needs a site-specific signal map before deployment.",
-                        )
+                        messages.info(request, "Choose up to five readings, then run the live test.")
                         return redirect(
                             "web_team:devices:device_datapoint_mapping",
                             team_slug=team_slug,
                             pk=device.pk,
                         )
-                    if guided_capable:
-                        start_validation(item=item, template=template, requested_by=request.user)
-                    else:
-                        item.selected_template = template
-                        item.datapoints = normalized_datapoints(template)
-                        item.trust_level = DeploymentSetupItem.Trust.UNVALIDATED
-                        item.state = DeploymentSetupItem.State.NEEDS_ATTENTION
-                        item.validation_result = {
-                            "status": "compatibility",
-                            "message": (
-                                "The Gateway needs an update before it can show live readings "
-                                "for customer confirmation."
-                            ),
-                        }
-                        item.save()
-                        append_setup_event(
-                            run,
-                            "legacy_template_saved",
-                            "A template was saved, but live readings need a Gateway update before confirmation.",
-                            item=item,
-                            actor=request.user,
-                        )
-                    request.session["onboarding_device_id"] = device.pk
                 except (IndexError, TypeError, ValueError) as exc:
                     messages.error(request, f"One equipment candidate could not be prepared: {exc}")
             return redirect("web_team:onboarding:step_3_discover", team_slug=team_slug)
@@ -2280,6 +2306,9 @@ def step_4_alert(request, team_slug):
         "commissioning": commissioning,
         "historical_review": historical_review,
     }
+    context["active_readings"], context["pending_readings"] = _onboarding_reading_summary(
+        device, applied_at=getattr(commissioning.get("latest_config"), "acknowledged_at", None)
+    )
     return render(request, "onboarding/step_4_alert.html", context)
 
 
@@ -2328,6 +2357,7 @@ def complete(request, team_slug):
     if request.GET.get("next") == "dashboard":
         return redirect("web_team:home", team_slug=team_slug)
 
+    active_readings, pending_readings = _onboarding_reading_summary(device)
     return render(
         request,
         "onboarding/complete.html",
@@ -2339,6 +2369,8 @@ def complete(request, team_slug):
             "commissioning": commissioning,
             "setup_run": setup_run,
             "impact_profile": impact_profile,
+            "active_readings": active_readings,
+            "pending_readings": pending_readings,
         },
     )
 

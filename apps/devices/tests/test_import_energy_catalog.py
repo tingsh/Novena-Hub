@@ -65,13 +65,13 @@ class ImportEnergyCatalogTest(TestCase):
         self.assertFalse(legacy.is_verified)
         self.assertEqual(legacy.evidence_status, "retired")
         self.assertFalse(visible_templates_for_team(self.team).filter(pk=legacy.pk).exists())
-        self.assertEqual(DeviceTemplate.objects.filter(catalog_key__isnull=False).count(), 7)
+        self.assertEqual(DeviceTemplate.objects.filter(catalog_key__isnull=False).count(), 14)
         self.assertEqual(visible_templates_for_team(self.team).filter(category="energy").count(), 7)
         self.assertFalse(DeviceTemplate.objects.filter(catalog_key__isnull=False, is_verified=True).exists())
 
     def test_catalog_map_generates_read_only_gateway_config_and_denies_write(self):
         self._import()
-        template = DeviceTemplate.objects.get(catalog_key="abb-b23-312-100-modbus-rtu")
+        template = DeviceTemplate.objects.get(catalog_key="abb-b23-312-100-modbus-rtu", is_current=True)
         device = Device.objects.create(
             team=self.team,
             site=self.site,
@@ -114,15 +114,15 @@ class ImportEnergyCatalogTest(TestCase):
             ):
                 self._import()
         self.assertEqual(
-            DeviceTemplate.objects.get(catalog_key="schneider-pm5110-modbus-rtu").register_map["voltage_l1_n"][
-                "address"
-            ],
+            DeviceTemplate.objects.get(catalog_key="schneider-pm5110-modbus-rtu", catalog_revision=1).register_map[
+                "voltage_l1_n"
+            ]["address"],
             3027,
         )
 
     def test_guided_picker_displays_model_status_revision_and_oem_source(self):
         self._import()
-        template = DeviceTemplate.objects.get(catalog_key="schneider-pm5110-modbus-rtu")
+        template = DeviceTemplate.objects.get(catalog_key="schneider-pm5110-modbus-rtu", is_current=True)
         html = render_to_string(
             "onboarding/partials/template_search_results.html",
             {
@@ -134,7 +134,7 @@ class ImportEnergyCatalogTest(TestCase):
         self.assertIn("METSEPM5110", html)
         self.assertIn("Documented draft", html)
         self.assertIn("OEM register source", html)
-        self.assertIn("r1", html)
+        self.assertIn("r2", html)
 
     def test_oem_register_coordinates_are_preserved(self):
         self._import()
@@ -149,7 +149,8 @@ class ImportEnergyCatalogTest(TestCase):
         }
         for key, (signal_name, address, function_code, data_type, scale) in expected.items():
             with self.subTest(model=key):
-                signal = DeviceTemplate.objects.get(catalog_key=key).register_map[signal_name]
+                template = DeviceTemplate.objects.get(catalog_key=key, is_current=True)
+                signal = (template.register_map | template.optional_register_map)[signal_name]
                 self.assertEqual(
                     (signal["address"], signal["functionCode"], signal["type"], signal["scale"]),
                     (address, function_code, data_type, scale),
@@ -159,7 +160,7 @@ class ImportEnergyCatalogTest(TestCase):
         self._import()
         from apps.devices.management.commands import import_energy_catalog
 
-        first = DeviceTemplate.objects.get(catalog_key="eastron-sdm120-m-modbus-rtu")
+        first = DeviceTemplate.objects.get(catalog_key="eastron-sdm120-m-modbus-rtu", is_current=True)
         device = Device.objects.create(
             team=self.team,
             site=self.site,
@@ -170,9 +171,15 @@ class ImportEnergyCatalogTest(TestCase):
             template=first,
         )
         payload = json.loads(import_energy_catalog.MANIFEST.read_text())
-        second = copy.deepcopy(next(item for item in payload["templates"] if item["catalog_key"] == first.catalog_key))
-        second["catalog_revision"] = 2
-        second["name"] += " revision 2"
+        second = copy.deepcopy(
+            next(
+                item
+                for item in payload["templates"]
+                if item["catalog_key"] == first.catalog_key and item["catalog_revision"] == 2
+            )
+        )
+        second["catalog_revision"] = 3
+        second["name"] += " revision 3"
         second["register_map"]["voltage"]["scale"] = 1.0
         payload["templates"].append(second)
         with TemporaryDirectory() as directory:
@@ -184,5 +191,5 @@ class ImportEnergyCatalogTest(TestCase):
         device.refresh_from_db()
         self.assertFalse(first.is_current)
         self.assertEqual(device.template_id, first.id)
-        self.assertTrue(DeviceTemplate.objects.get(catalog_key=first.catalog_key, catalog_revision=2).is_current)
+        self.assertTrue(DeviceTemplate.objects.get(catalog_key=first.catalog_key, catalog_revision=3).is_current)
         self.assertFalse(visible_templates_for_team(self.team).filter(pk=first.pk).exists())
