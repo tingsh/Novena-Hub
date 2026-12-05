@@ -50,16 +50,8 @@ class PM5340ReplayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((response_transaction, protocol, response_unit), (transaction, 0, unit))
         return body
 
-    async def test_all_seven_signals_use_documented_wire_addresses_and_float_order(self):
+    async def test_replay_uses_schneider_registers_and_float_order(self):
         self.assertEqual(FLOAT_REGISTERS, {name: number - 1 for name, number in OEM_REGISTER_NUMBERS.items()})
-        catalog = json.loads(
-            (Path(__file__).resolve().parents[1] / "apps/devices/catalog/energy_v1.json").read_text(encoding="utf-8")
-        )
-        pm5340 = next(item for item in catalog["templates"] if item["catalog_key"] == "schneider-pm5340-modbus-tcp")
-        for name, address in FLOAT_REGISTERS.items():
-            self.assertEqual(pm5340["register_map"][name]["address"], address)
-            self.assertEqual(pm5340["register_map"][name]["functionCode"], 3)
-            self.assertEqual(pm5340["register_map"][name]["objectsCount"], 2)
         expected = {
             "energy_import": 43012.0,
             "energy_export": 0.0,
@@ -76,6 +68,18 @@ class PM5340ReplayTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(math.isclose(struct.unpack(">f", body[2:])[0], expected[name], rel_tol=1e-5))
         self.assertTrue(self.state_file.exists())
         self.assertEqual(await self.request(89, count=1), b"\x03\x02\x3b\xac")
+
+    async def test_novena_catalog_separately_matches_schneider_contract(self):
+        catalog = json.loads(
+            (Path(__file__).resolve().parents[1] / "apps/devices/catalog/energy_v1.json").read_text(encoding="utf-8")
+        )
+        pm5340 = next(item for item in catalog["templates"] if item["catalog_key"] == "schneider-pm5340-modbus-tcp")
+        for name, register in OEM_REGISTER_NUMBERS.items():
+            with self.subTest(name=name):
+                mapping = pm5340["register_map"][name]
+                self.assertEqual(mapping["address"], register - 1)
+                self.assertEqual(mapping["functionCode"], 3)
+                self.assertEqual(mapping["objectsCount"], 2)
 
     async def test_wrong_unit_and_unmapped_or_unsupported_reads_do_not_look_valid(self):
         pdu = struct.pack(">BHH", 3, 2999, 2)

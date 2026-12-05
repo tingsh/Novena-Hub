@@ -1,12 +1,12 @@
 # PM5340 document-backed replay and qualification
 
-Status: **replay implementation verified locally; physical CM4 → public Hub run pending**. This replay is an exact-model test fixture for the selected telemetry contract. It is not PM5340 firmware, and a successful replay cannot establish that every real PM5340 firmware and wiring configuration behaves identically.
+Status: **Schneider-documented measurement subset verified locally; physical CM4 → public Hub run pending**. Schneider Electric's documentation defines the replay map independently of Novena. Novena's PM5340 catalog is checked against that map in a separate test; it is never the simulator's source of truth. This is a narrow exact-model test fixture, not PM5340 firmware. A successful replay cannot establish that every real PM5340 firmware and wiring configuration behaves identically.
 
 Local verification on 2026-12-04 included wire-level tests against the Gateway's pinned PyModbus 3.9.2 client and a direct call to the Gateway's actual `validate_modbus` path. All seven points returned `success`; the Gateway decoded `0.9936000109 kW × 1000` as `993.6000109 W`, and the other six values matched the profile. The Gateway's discovery probe found Unit ID 255 and marked Modbus protocol verified. The earlier wrong-ID 1 probes consumed roughly 12 seconds in this local run before the 255 probe succeeded, so record discovery latency during the physical replay. The CM4 at its previously recorded management address `192.168.0.20` did not respond to ICMP or TCP 22 during this session; no Laptop 2/CM4/public-Hub E2E was executed.
 
 ## Primary evidence and scope
 
-- [Schneider PM51xx/PM53xx register workbook v2038/v2066 R01](https://www.se.com/br/pt/faqs/FA283821/), `Register List` sheet, PM5340 column (firmware v2.3.8), checked against the [earlier v2011/v2021 R01 workbook](https://www.se.com/my/en/faqs/FA234017/). All seven selected register numbers, types, widths and units match in both workbooks.
+- [Schneider PM51xx/PM53xx register workbook v2038/v2066 R01](https://www.se.com/br/pt/faqs/FA283821/), `Register List` sheet, PM5340 column (firmware v2.3.8), checked against the [earlier v2011/v2021 R01 workbook](https://www.se.com/my/en/faqs/FA234017/). All seven selected register numbers, types, widths and units match in both workbooks. The downloaded v2038/v2066 XLS used for this audit has SHA-256 `489ff0fb00e7939d064f7337bd8b67855922114fbabf180492e72393ec1e1d3a`.
 - [Schneider PM5340 Ethernet Unit ID FAQ](https://www.se.com/sg/en/faqs/FA341569/): fixed Modbus TCP Unit ID **255**.
 - [Schneider PM5300 connection limit FAQ](https://www.se.com/us/en/faqs/FA240773/): up to **three concurrent TCP connections**.
 - [PM5300 user manual](https://download.se.com/files?p_Doc_Ref=EAV15107-EN): PM5340 has Ethernet Modbus TCP; wiring, CT/PT settings, and meter display are installation-dependent.
@@ -25,6 +25,10 @@ The replay uses a balanced 3-phase, 4-wire Wye, 230 V phase-to-neutral, 50 Hz, i
 | Power factor total IEC | 3192 | 3191 | 03 / FLOAT32, 2 words | ratio | 0.96 |
 
 The OEM `Product ID Number` at register 90 (wire 89) is also served as unsigned 16-bit value **15276**. The replay does not serve the OEM text identity fields, FC43 device identity, other measurements, configuration registers, coils, alarms, logs, write commands, BACnet, or the OEM's measurement invalid-value conditions. It responds with a Modbus exception for unsupported reads/functions and silently ignores other Unit IDs. Those are useful strict fixture behaviors, **not measured claims about the meter's exact exception or timeout behavior**. Schneider's workbook documents a FLOAT32 N/A encoding of `0xFFC00000`; that condition is outside the current normal/incident replay.
+
+### Reproduce the OEM map audit
+
+Download the XLS attachment from Schneider's FAQ above, verify its SHA-256, and convert it with `soffice --headless --convert-to xlsx --outdir /tmp PM51xx_PM53xx_PMC_Register_List_v2038_v2066_R01.xls` (adjust the downloaded filename and output path). Run `python -m scripts.verify_pm5340_schneider_workbook /tmp/<converted-file>.xlsx` from the Hub repo with `openpyxl` installed. The auditor checks the PM5340 availability column, Schneider descriptions, register numbers, units, two-word FLOAT32 types, read access, Product ID 15276, and the replay's zero-based addresses. The fixed TCP Unit ID 255 is separately sourced from Schneider FAQ FA341569. The OEM workbook and FAQ establish the device contract; the test `test_novena_catalog_separately_matches_schneider_contract` checks the optional Novena mapping afterward.
 
 ## Run on Laptop 2
 

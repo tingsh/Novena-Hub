@@ -1,7 +1,8 @@
-"""Document-backed PM5340 Modbus/TCP replay for the Novena seven-signal map.
+"""Schneider-documented PM5340 Modbus/TCP measurement-subset replay.
 
-This is an independent, deliberately narrow Modbus server. It is not a PM5340
-firmware emulator. See docs/pm5340_qualification.md before using its results.
+The register map below comes from Schneider's PM51xx/PM53xx register workbook,
+PM5340 v2.3.8 column. It does not derive from a Novena template. This narrow
+server is not a PM5340 firmware emulator. See docs/pm5340_qualification.md.
 """
 
 import argparse
@@ -16,6 +17,7 @@ from pathlib import Path
 
 UNIT_ID = 255
 # Zero-based wire addresses from Schneider PM51xx/PM53xx register list v2.3.8.
+# Source sheet "Register List", rows 208, 209, 244, 260, 278, 297, 305.
 FLOAT_REGISTERS = {
     "energy_import": 2699,
     "energy_export": 2701,
@@ -25,7 +27,7 @@ FLOAT_REGISTERS = {
     "frequency": 3109,
     "power_factor_total": 3191,
 }
-PRODUCT_ID_REGISTER = 89  # Schneider register 90, PM5340 product ID 15276.
+PRODUCT_ID_REGISTER = 89  # Schneider sheet row 7: register 90, PM5340 product ID 15276.
 
 
 def float_words(value):
@@ -169,7 +171,7 @@ class PM5340Server:
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Strict PM5340 seven-signal Modbus/TCP replay")
+    parser = argparse.ArgumentParser(description="Schneider-documented PM5340 measurement-subset Modbus/TCP replay")
     parser.add_argument("--host", default="10.0.0.20", help="Laptop 2 LAN address")
     parser.add_argument("--port", type=int, default=502)
     parser.add_argument("--mode", choices=("normal", "incident", "cycle"), default="normal")
