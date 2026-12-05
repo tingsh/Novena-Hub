@@ -49,6 +49,59 @@ SENSITIVE_EVIDENCE_KEYS = {
 }
 DISCOVERY_REPORT_STALE_AFTER = timedelta(minutes=3)
 DISCOVERY_MIN_VISIBLE_DURATION = timedelta(seconds=5)
+COMMISSIONING_IDENTITY_KEY = "__novena_commissioning_identity__"
+
+
+def _identity_validation_point(identity_spec):
+    """Use the Gateway's existing generic read for an OEM commissioning ID."""
+    if identity_spec.get("source") != "oem_register":
+        return None
+    return {
+        "key": COMMISSIONING_IDENTITY_KEY,
+        "label": "OEM device identity",
+        "address": int(identity_spec["address"]),
+        "functionCode": int(identity_spec.get("function_code", 3)),
+        "objectsCount": 1,
+        "data_type": "uint16",
+        "scale": 1,
+        "offset": 0,
+        "unit": "",
+    }
+
+
+def _separate_identity_validation(result, identity_spec):
+    """Compare a one-off OEM read in Hub and exclude it from telemetry results."""
+    if identity_spec.get("source") != "oem_register":
+        return result
+    result = dict(result)
+    signals = list(result.get("signals") or [])
+    identity_signals = [signal for signal in signals if signal.get("key") == COMMISSIONING_IDENTITY_KEY]
+    result["signals"] = [signal for signal in signals if signal.get("key") != COMMISSIONING_IDENTITY_KEY]
+    signal = identity_signals[0] if len(identity_signals) == 1 else {}
+    expected = int(identity_spec["expected_value"])
+    observed = signal.get("decoded_value", signal.get("value"))
+    readable = signal.get("status") in {"success", "warning"}
+    matched = readable and observed == expected
+    identity = {
+        "source": "oem_register",
+        "model": identity_spec.get("model", ""),
+        "address": int(identity_spec["address"]),
+        "register_number": identity_spec.get("register_number"),
+        "expected_value": expected,
+        "observed_value": observed if readable else None,
+        "raw_value": signal.get("raw_value", signal.get("sample")),
+        "status": "matched" if matched else ("mismatch" if readable else "failed"),
+    }
+    if not matched:
+        identity["error_message"] = (
+            f"Product ID {observed} does not match the expected value {expected}."
+            if readable
+            else signal.get("error_message") or "Product ID was not readable."
+        )
+        result["status"] = "failed"
+        result["message"] = identity["error_message"]
+    result["identity"] = identity
+    return result
 
 
 def _report_received_at(report: dict):
@@ -735,6 +788,29 @@ def start_validation(*, item: DeploymentSetupItem, template, requested_by, conne
             raise ValueError("Selected readings exceed this team's per-device allowance.")
     if not item.datapoints and not connection_only:
         raise ValueError("Add at least one signal before running live validation.")
+    identity_spec = template.identity_spec or {}
+    identity_point = _identity_validation_point(identity_spec) if not connection_only else None
+    if identity_point and len(item.datapoints) >= 20:
+        raise ValueError("This OEM identity check leaves room for at most 19 telemetry readings in one live test.")
+    validation_points = [
+        {
+            "key": point["key"],
+            "label": point.get("label", ""),
+            "address": point["address"],
+            "functionCode": point.get("read_function_code", point.get("functionCode", 3)),
+            "objectsCount": point.get("objects_count", point.get("objectsCount", 1)),
+            "data_type": point["data_type"],
+            "scale": point.get("multiplier", point.get("scale", 1)),
+            "offset": point["offset"],
+            "unit": point["unit"],
+            "quality": {"min": point.get("safety_min"), "max": point.get("safety_max")},
+            "normal": {"min": point.get("normal_min"), "max": point.get("normal_max")},
+        }
+        for point in item.datapoints
+        if point.get("access") in {"read", "read_only", "read_write"}
+    ][:20]
+    if identity_point:
+        validation_points.append(identity_point)
     item.state = DeploymentSetupItem.State.VALIDATING
     item.validation_result = {"mode": "connection" if connection_only else "datapoints", "status": "pending"}
     item.save()
@@ -752,31 +828,7 @@ def start_validation(*, item: DeploymentSetupItem, template, requested_by, conne
             "connection_only": connection_only,
             "validation_profile": "site_defined" if template.mapping_strategy == "site_defined" else "fixed",
             "mapping_checksum": mapping_checksum(item.device, item.datapoints) if item.device else "",
-            "identity_spec": template.identity_spec
-            or {"source": "customer_confirmed_model", "model": template.model_number},
-            "datapoints": [
-                {
-                    "key": point["key"],
-                    "label": point.get("label", ""),
-                    "address": point["address"],
-                    "functionCode": point.get("read_function_code", point.get("functionCode", 3)),
-                    "objectsCount": point.get("objects_count", point.get("objectsCount", 1)),
-                    "data_type": point["data_type"],
-                    "scale": point.get("multiplier", point.get("scale", 1)),
-                    "offset": point["offset"],
-                    "unit": point["unit"],
-                    "quality": {
-                        "min": point.get("safety_min"),
-                        "max": point.get("safety_max"),
-                    },
-                    "normal": {
-                        "min": point.get("normal_min"),
-                        "max": point.get("normal_max"),
-                    },
-                }
-                for point in item.datapoints
-                if point.get("access") in {"read", "read_only", "read_write"}
-            ][:20],
+            "datapoints": validation_points,
         },
         reason="Validate equipment during Guided Setup",
         ttl_seconds=120,
@@ -910,6 +962,8 @@ def sync_setup_run(run: DeploymentSetupRun) -> DeploymentSetupRun:
                     continue
                 result = rpc.result or {}
                 requested_connection_only = item.validation_result.get("mode") == "connection"
+                if not requested_connection_only and result.get("mode") != "connection" and item.selected_template:
+                    result = _separate_identity_validation(result, item.selected_template.identity_spec or {})
                 item.validation_result = {
                     **result,
                     "transport_status": rpc.status,

@@ -23,6 +23,7 @@ from apps.devices.datapoint_maps import (
     rollback_device_datapoint_map,
     save_device_datapoint_map,
 )
+from apps.devices.deployment_setup import COMMISSIONING_IDENTITY_KEY, _separate_identity_validation, start_validation
 from apps.devices.gateway_config_delivery import acknowledge_gateway_config
 from apps.devices.models import (
     Device,
@@ -600,6 +601,54 @@ class SixSlotOnboardingTest(TestCase):
         self.default = register_map_to_datapoints(self.template.register_map)
         self.optional = register_map_to_datapoints(self.template.optional_register_map)[0]
         self.keys = [point["key"] for point in self.default]
+
+    def test_product_id_is_a_generic_one_off_read_compared_in_hub(self):
+        save_device_datapoint_map(device=self.device, team=self.team, datapoints=self.default)
+        item = SimpleNamespace(
+            device=self.device,
+            run=SimpleNamespace(team=self.team, gateway=self.gateway),
+            connection=self.device.connection_config,
+            save=lambda **kwargs: None,
+        )
+        with (
+            patch("apps.devices.remote_control.request_remote_command") as request_command,
+            patch("apps.devices.deployment_setup.append_setup_event"),
+        ):
+            request_command.return_value = SimpleNamespace(pk=uuid.uuid4())
+            start_validation(item=item, template=self.template, requested_by=self.user)
+        params = request_command.call_args.kwargs["params"]
+        self.assertNotIn("identity_spec", params)
+        self.assertEqual(len(params["datapoints"]), 6)
+        self.assertEqual(params["datapoints"][-1]["key"], COMMISSIONING_IDENTITY_KEY)
+        self.assertEqual(params["datapoints"][-1]["address"], 89)
+        self.assertEqual(params["mapping_checksum"], mapping_checksum(self.device, self.default))
+
+        telemetry = [{"key": key, "status": "success", "decoded_value": 1.0} for key in self.keys]
+        raw = {
+            "mode": "datapoints",
+            "status": "success",
+            "signals": telemetry
+            + [{"key": COMMISSIONING_IDENTITY_KEY, "status": "success", "decoded_value": 15276, "raw_value": [15276]}],
+        }
+        matched = _separate_identity_validation(raw, self.template.identity_spec)
+        self.assertEqual(matched["status"], "success")
+        self.assertEqual(matched["identity"]["status"], "matched")
+        self.assertEqual(len(matched["signals"]), 5)
+        self.assertEqual(len(raw["signals"]), 6)
+
+        raw["signals"][-1]["decoded_value"] = 1234
+        mismatched = _separate_identity_validation(raw, self.template.identity_spec)
+        self.assertEqual(mismatched["status"], "failed")
+        self.assertEqual(mismatched["identity"]["status"], "mismatch")
+        raw["signals"][-1] = {"key": COMMISSIONING_IDENTITY_KEY, "status": "failed"}
+        unreadable = _separate_identity_validation(raw, self.template.identity_spec)
+        self.assertEqual(unreadable["status"], "failed")
+        self.assertEqual(unreadable["identity"]["status"], "failed")
+        missing = _separate_identity_validation(
+            {"mode": "datapoints", "status": "success", "signals": telemetry}, self.template.identity_spec
+        )
+        self.assertEqual(missing["status"], "failed")
+        self.assertEqual(missing["identity"]["status"], "failed")
 
     def test_post_cannot_select_six_and_custom_request_preserves_draft(self):
         Membership.objects.create(team=self.team, user=self.user, role=ROLE_ADMIN)

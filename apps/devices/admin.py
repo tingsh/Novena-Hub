@@ -39,8 +39,8 @@ class DeviceTelemetryAllowanceForm(forms.ModelForm):
 
     def clean_limit(self):
         limit = self.cleaned_data["limit"]
-        if not 6 <= limit <= 20:
-            raise forms.ValidationError("Enter a limit from 6 to 20.")
+        if not 6 <= limit <= 19:
+            raise forms.ValidationError("Enter a limit from 6 to 19.")
         return limit
 
     def clean(self):
@@ -75,8 +75,8 @@ class DeviceTelemetryAllowanceAdmin(admin.ModelAdmin):
 
         if not request.user.is_superuser or not team_has_custom_subscription(obj.team):
             raise PermissionDenied("An active Custom subscription and Novena superuser are required.")
-        if not 6 <= obj.limit <= 20:
-            raise ValidationError("Enter a limit from 6 to 20.")
+        if not 6 <= obj.limit <= 19:
+            raise ValidationError("Enter a limit from 6 to 19.")
         obj.approved_by = request.user
         super().save_model(request, obj, form, change)
 

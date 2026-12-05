@@ -45,7 +45,7 @@ function datapointMapping() {
         <h2 class="font-black">Device identity</h2>
         <p class="text-sm">Equipment name: <strong>{{ device.name }}</strong> · Documented model: <strong>{{ device.template.model_number|default:device.template.name }}</strong></p>
         {% if device.template.identity_spec.source == 'oem_register' %}
-        <p class="mt-1 text-xs">The Gateway will read OEM Product ID register {{ device.template.identity_spec.register_number }} (Gateway address {{ device.template.identity_spec.address }}) and require {{ device.template.identity_spec.expected_value }} during the live test.</p>
+        <p class="mt-1 text-xs">The Gateway will read OEM Product ID register {{ device.template.identity_spec.register_number }} (Gateway address {{ device.template.identity_spec.address }}) during the live test. Novena Hub will require value {{ device.template.identity_spec.expected_value }} before confirmation.</p>
         {% else %}<p class="mt-1 text-xs">Confirm the documented model against the physical nameplate after the live test. This is customer confirmed evidence.</p>{% endif %}
         {% if device.identity_evidence.status == 'matched' %}<p class="mt-1 text-sm text-success">Device read matched: {{ device.identity_evidence.observed_value }}</p>{% endif %}
     </section>

@@ -680,7 +680,7 @@ class DeviceTelemetryAllowance(BaseTeamModel):
         ordering = ["-approved_at", "-pk"]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(limit__gte=6, limit__lte=20), name="device_telemetry_allowance_6_to_20"
+                condition=models.Q(limit__gte=6, limit__lte=19), name="device_telemetry_allowance_6_to_19"
             )
         ]
 
